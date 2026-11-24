@@ -1,6 +1,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '..');
+require('./model-catalog').generate(root);
+for (const match of fs.readFileSync(path.join(root, 'index.html'), 'utf8').matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)) {
+  if (!/^https?:/.test(match[1]) && !fs.existsSync(path.join(root, match[1]))) {
+    throw Error(`Falta un recurso de la aplicación: ${match[1]}`);
+  }
+}
 const output = path.join(root, 'web-dist');
 fs.mkdirSync(output, {recursive: true});
 for (const file of ['index.html', 'styles.css', 'app.js', 'client-publishing.js', 'dieline-engine.js', 'cad-io.js', 'artwork-layout.js', 'library-models.js', 'vector-cad.js', 'artios-assets.js']) {

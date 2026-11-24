@@ -5912,7 +5912,7 @@
   }
 
   const USER_LIBRARY_KEY='troqueles-vicente-user-library-v1';
-  let userLibraryModels=[];
+  let userLibraryModels=typeof UserLibrary!=='undefined'?UserLibrary.normalize(window.BUNDLED_USER_MODELS || []):[];
   let userLibraryReady=Promise.resolve();
   function allCatalogModels(){
     const stock=window.PACDORA_CATALOG_INDEX?.models||window.FEFCO_CATALOG||[];
@@ -5925,9 +5925,18 @@
       else if (/^https?:$/.test(window.location.protocol)) {
         const response = await fetch('/api/library-models');
         result = response.ok ? await response.json() : {models:JSON.parse(window.localStorage.getItem(USER_LIBRARY_KEY)||'[]'),warnings:[]};
+        if(response.ok){
+          const legacy=UserLibrary.normalize(JSON.parse(window.localStorage.getItem(USER_LIBRARY_KEY)||'[]'));
+          for(const model of legacy){
+            if(result.models.some(m=>m.num===model.num))continue;
+            const migrated=await fetch('/api/library-models',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(model)});
+            if(!migrated.ok)throw new Error('No se pudo incorporar al proyecto el modelo del navegador: '+model.name);
+            result.models.push(model);
+          }
+        }
       } else result={models:JSON.parse(window.localStorage.getItem(USER_LIBRARY_KEY)||'[]'),warnings:[]};
-      userLibraryModels=UserLibrary.normalize([...(window.BUNDLED_USER_MODELS || []), ...result.models]);
-      if(result.warnings?.length)alert('No se pudieron cargar '+result.warnings.length+' modelos guardados de la biblioteca.');
+      userLibraryModels=UserLibrary.normalize([...result.models, ...(window.BUNDLED_USER_MODELS || [])]);
+      if(result.warnings?.length)alert(result.warnings.join('\n'));
       if(state.activeTab==='dielines')renderDrawerCatalogList();
       if(document.getElementById('my-models-modal')?.open)renderMyModelsModalGrid();
     }catch(error){alert('No se pudo cargar tu biblioteca: '+(error.message||error));}
@@ -5970,11 +5979,16 @@
           undefined,
           {thumbnail3dDataUrl}
         );
-        if(window.__TAURI__?.core?.invoke) await window.__TAURI__.core.invoke('add_library_model',{model:item});
+        let saved;
+        if(window.__TAURI__?.core?.invoke) saved=await window.__TAURI__.core.invoke('add_library_model',{model:item});
         else if (/^https?:$/.test(window.location.protocol)) {
           const response = await fetch('/api/library-models', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(item)});
           if (!response.ok) throw new Error((await response.json()).error || 'No se pudo guardar el modelo en el proyecto.');
-        } else window.localStorage.setItem(USER_LIBRARY_KEY,JSON.stringify([item,...userLibraryModels]));
+          saved=await response.json();
+        } else {
+          window.localStorage.setItem(USER_LIBRARY_KEY,JSON.stringify([item,...userLibraryModels]));
+          saved={warnings:['Modelo guardado solo en este navegador. Abre la aplicación de escritorio o el servidor local para incorporarlo al proyecto.']};
+        }
         userLibraryModels.unshift(item);
         catalogPreviewCache.delete(Number(item.num));
         state.activeFefcoEntry=item;state.fileName=item.name;
@@ -5991,6 +6005,7 @@
         document.querySelectorAll('.board-pill').forEach(pill=>pill.classList.toggle('active',pill.getAttribute('data-board')===item.boardCode));
         document.querySelector('.rail-tab-btn[data-drawer-tab="dielines"]')?.click();
         renderDrawerCatalogList();
+        if(saved?.warnings?.length)alert(saved.warnings.join('\n'));
       }catch(error){status.textContent=error.message||String(error);}
       finally{button.disabled=false;}
     };

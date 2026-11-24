@@ -5,6 +5,7 @@ use std::io::Write;
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 mod client_publishing;
+mod model_catalog;
 
 fn validate_library_model(model: &Value) -> Result<u64, String> {
     let id = model["num"]
@@ -66,56 +67,19 @@ fn validate_library_model(model: &Value) -> Result<u64, String> {
 #[tauri::command]
 async fn load_library_models(app: tauri::AppHandle) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let directory = app
-            .path()
-            .app_data_dir()
-            .map_err(|e| e.to_string())?
-            .join("library");
-        if !directory.exists() {
-            return Ok(json!({"models": [], "warnings": []}));
-        }
-        let mut models = Vec::new();
-        let mut warnings = Vec::new();
-        for entry in std::fs::read_dir(directory).map_err(|e| e.to_string())? {
-            let entry = entry.map_err(|e| e.to_string())?;
-            let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) != Some("json") {
-                continue;
-            }
-            let result = (|| -> Result<Value, String> {
-                if entry.metadata().map_err(|e| e.to_string())?.len() > 8_000_000 {
-                    return Err("Archivo demasiado grande".into());
-                }
-                let model: Value =
-                    serde_json::from_slice(&std::fs::read(&path).map_err(|e| e.to_string())?)
-                        .map_err(|e| e.to_string())?;
-                validate_library_model(&model)?;
-                Ok(model)
-            })();
-            match result {
-                Ok(model) => models.push(model),
-                Err(_) => warnings.push(entry.file_name().to_string_lossy().into_owned()),
-            }
-        }
-        models.sort_by_key(|m| std::cmp::Reverse(m["num"].as_u64().unwrap_or(0)));
-        Ok(json!({"models": models, "warnings": warnings}))
-    })
-    .await
-    .map_err(|e| e.to_string())?
+        let local = app.path().app_data_dir().map_err(|e| e.to_string())?.join("library");
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        model_catalog::load_and_migrate(&local, &model_catalog::catalog_directory(&exe))
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn add_library_model(app: tauri::AppHandle, model: Value) -> Result<(), String> {
+async fn add_library_model(app: tauri::AppHandle, model: Value) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let directory = app
-            .path()
-            .app_data_dir()
-            .map_err(|e| e.to_string())?
-            .join("library");
-        store_library_model(&directory, &model)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+        let local = app.path().app_data_dir().map_err(|e| e.to_string())?.join("library");
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        model_catalog::save(&local, &model_catalog::catalog_directory(&exe), &model)
+    }).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

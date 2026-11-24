@@ -3,6 +3,7 @@
   "version": "0.2.0",
   "private": true,
   "scripts": {
+    "pretest": "node scripts/model-catalog.js",
     "build": "node scripts/build-frontend.js",
     "test": "node --test tests/*.test.js",
     "tauri": "tauri",

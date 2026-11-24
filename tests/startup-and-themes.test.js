@@ -177,7 +177,7 @@ test('NUEVA CAJA B1 carga la caja B1, abre la modal accesible y aplica largo, an
 
   assert.ok(api.state.dieline, 'Debe cargar un troquel en el canvas');
   assert.equal(engine.detectB1AmericanBox(api.state.dieline).isB1, true, 'El modelo cargado debe ser una caja B1');
-  assert.match(String(api.state.fileName || ''), /sin-retranqueos/i, 'La caja B1 inicial debe cargarse sin retranqueos');
+  assert.match(String(api.state.fileName || ''), /b1/i, 'La caja B1 inicial debe conservar el nombre del modelo incluido');
   assert.equal(Number(api.state.dieline.b1RetranqueoMm || 0), 0, 'No debe tener retranqueo aplicado al inicio');
   const baseFace = api.state.dieline.faces.find(f => f.id === api.state.dieline.dimensionBaseFaceId);
   assert.equal(baseFace?.label, 'Cara Cuerpo 3', 'La base por defecto de Nueva Caja B1 debe ser Cara Cuerpo 3');
@@ -267,7 +267,8 @@ test('Fondo automático existe en PIEZAS y genera pliegues oblicuos a 45° y pes
   assert.match(html, /data-part-key="auto_bottom"[\s\S]*?Fondo automático/);
   global.window = global;
   require('../assets/user-models.js');
-  const um = global.BUNDLED_USER_MODELS.find(m => /sin-retranqueos/i.test(m.name));
+  const um = global.BUNDLED_USER_MODELS.find(m => engine.detectB1AmericanBox(m.geometry).isB1 && !m.geometry.b1RetranqueoMm);
+  assert.ok(um, 'El catálogo debe incluir una caja B1 sin retranqueos');
   const resized = engine.resizeDielineParametric(um.geometry, 300, 200, 250);
   const withAutoBottom = engine.applyPartVariationToModel(resized, 'auto_bottom', {});
   assert.ok(!withAutoBottom.partError, withAutoBottom.partError);

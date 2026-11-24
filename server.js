@@ -7,6 +7,24 @@ const PORT = Number(process.env.PORT) || 8080;
 const ROOT = __dirname;
 const { publishModel } = require('./desktop/github-publish');
 let publishing = false;
+const modelCatalog = require('./scripts/model-catalog');
+async function handleLibrary(req, res) {
+  const json = (status, body) => { res.writeHead(status, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}); res.end(JSON.stringify(body)); };
+  if (![ `localhost:${PORT}`, `127.0.0.1:${PORT}` ].includes(req.headers.host) ||
+      (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) return json(403, {error:'Origen no permitido'});
+  try {
+    if (req.method === 'GET') return json(200, {models:modelCatalog.readModels(path.join(ROOT,'assets/user-models')),warnings:[]});
+    if (req.method !== 'POST') return json(405, {error:'Método no permitido'});
+    if (req.headers['content-type'] !== 'application/json') return json(415, {error:'Se requiere JSON'});
+    let size = 0; const chunks = [];
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > 8000000) return json(413, {error:'El modelo supera el límite de 8 MB.'});
+      chunks.push(chunk);
+    }
+    return json(201, modelCatalog.storeModel(ROOT, JSON.parse(Buffer.concat(chunks).toString('utf8'))));
+  } catch (error) { return json(400, {error:error.message}); }
+}
 async function handlePublication(req, res) {
   const json = (status, body) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
   // Only the same-origin local editor may trigger a write to GitHub.
@@ -35,6 +53,7 @@ const mime = {
   '.json': 'application/json; charset=utf-8', '.xml': 'application/xml; charset=utf-8'
 };
 http.createServer((req, res) => {
+  if (req.url === '/api/library-models') return handleLibrary(req, res);
   if (req.url === '/api/publish-client-model' && req.method === 'POST') return handlePublication(req, res);
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     res.writeHead(405, { Allow: 'GET, HEAD' });
