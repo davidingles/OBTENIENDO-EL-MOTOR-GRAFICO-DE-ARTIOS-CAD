@@ -261,6 +261,23 @@
       list(m,kind).push(line(at(i*2*Math.PI/count),at((i+1)*2*Math.PI/count),{type:kind==='cut'?'CUT':'FOLD',vectorGroup:group,vectorCreated:true}));
     }return m;
   }
+  function rectangle(model,p,q,kind='cut'){
+    if(![p.x,p.y,q.x,q.y].every(Number.isFinite) || Math.abs(q.x-p.x)<0.05 || Math.abs(q.y-p.y)<0.05)
+      throw Error('X e Y deben medir al menos 0,05 mm.');
+    const m=normalize(model),points=[p,{x:q.x,y:p.y},q,{x:p.x,y:q.y}];
+    const group='rectangle-'+Date.now()+'-'+Math.random().toString(36).slice(2);
+    for(let i=0;i<4;i++)list(m,kind).push(line(points[i],points[(i+1)%4],{
+      type:kind==='fold'?'FOLD':'CUT',vectorCreated:true,vectorGroup:group
+    }));
+    return m;
+  }
+  function parallelOffset(segment,point){
+    const vx=segment.x2-segment.x1,vy=segment.y2-segment.y1,len=Math.hypot(vx,vy);
+    if(![vx,vy,point.x,point.y].every(Number.isFinite)||len<EPS)throw Error('Selecciona una línea con longitud válida.');
+    const nx=-vy/len,ny=vx/len,distance=(point.x-segment.x1)*nx+(point.y-segment.y1)*ny;
+    const dx=nx*distance,dy=ny*distance;
+    return {distance,dx,dy,segment:{x1:segment.x1+dx,y1:segment.y1+dy,x2:segment.x2+dx,y2:segment.y2+dy}};
+  }
   function intersection(p,v,q,w){
     const cross=(a,b)=>a.x*b.y-a.y*b.x,den=cross(v,w);if(Math.abs(den)<EPS)return null;
     const d={x:q.x-p.x,y:q.y-p.y};return {t:cross(d,w)/den,u:cross(d,v)/den};
@@ -423,5 +440,5 @@
     }
     return engine.enforceFlapLengthLimit(m);
   }
-  return {normalize,hit,snap,classify,erase,addLine,circle,handle,collide,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,stretch};
+  return {normalize,hit,snap,classify,erase,addLine,rectangle,parallelOffset,circle,handle,collide,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,stretch};
 });

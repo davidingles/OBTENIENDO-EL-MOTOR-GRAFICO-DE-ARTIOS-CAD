@@ -714,6 +714,8 @@
             <button id="vector-tool-select" type="button" class="active">↖ Seleccionar</button>
             <button id="vector-tool-dimension" type="button">📏 Acotar</button>
             <button id="vector-tool-line" type="button">╱ Línea</button>
+            <button id="vector-tool-rectangle" type="button">▭ Rectángulo</button>
+            <button id="vector-tool-parallel" type="button">∥ Paralelos</button>
             <button id="vector-tool-circle" type="button">◯ Círculo</button>
             <button id="vector-tool-handle" type="button">▭ Asa</button>
             <button id="vector-tool-extend" type="button">↗ Extender</button>
@@ -949,7 +951,7 @@
         <!-- Botón redondo verde Reset (abajo a la izquierda del canvas) -->
         <button id="btn-app-reset" type="button" class="btn-canvas-reset" title="Reiniciar la aplicación como al abrir por primera vez" aria-label="Reset: reiniciar la aplicación al estado inicial">Reset</button>
       </div>
-
+      <div id="vector-tool-hint" class="vector-tool-hint" role="status" aria-live="polite">Selecciona una herramienta para ver sus opciones.</div>
     </section>
 
     <!-- =========================================================================
@@ -989,6 +991,16 @@
 
   </main>
 
+  <dialog id="rectangle-dialog" class="rectangle-dialog" aria-labelledby="rectangle-dialog-title">
+    <form id="rectangle-form">
+      <h3 id="rectangle-dialog-title">Rectángulo · Medidas</h3>
+      <p>Desde el punto marcado, en milímetros.</p>
+      <label>X · Ancho <input id="rectangle-x" name="x" type="number" min="0.05" step="any" value="50" required autofocus /></label>
+      <label>Y · Alto <input id="rectangle-y" name="y" type="number" min="0.05" step="any" value="30" required /></label>
+      <p id="rectangle-error" role="status"></p>
+      <div class="rectangle-dialog-actions"><button id="rectangle-cancel" type="button">Cancelar</button><button type="submit">Crear rectángulo</button></div>
+    </form>
+  </dialog>
   <!-- LIBRERÍAS EXTERNAS Y SCRIPTS LOCALES -->
   <script src="assets/libs/three.min.js"></script>
   <script src="assets/libs/OrbitControls.js"></script>

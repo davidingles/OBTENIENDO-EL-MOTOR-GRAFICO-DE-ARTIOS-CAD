@@ -12,6 +12,8 @@ Ejecuta `iniciar_motor_3d.bat` o ejecuta `node server.js` y abre http://localhos
 
 ## Funcionamiento
 
+- «Rectángulo» permite arrastrar entre dos esquinas o hacer un clic para introducir X (ancho) e Y (alto), en milímetros. «Paralelos» selecciona un corte o hendido y muestra su copia al mover el ratón; se coloca soltando el arrastre o haciendo un segundo clic. Ctrl + Shift + S repite la separación desde la última copia, hacia el mismo lado. Esc cancela y cada creación admite Deshacer. Las indicaciones de la herramienta aparecen en una línea debajo del canvas.
+
 - «Girar troquel 90°», debajo del orden de plegado, gira el plano completo en sentido horario y admite deshacer. La flauta permanece vertical en el plano: el giro cambia su orientación respecto al troquel.
 - El canto 3D utiliza `assets/corrugado.png`, con UV continuas según la dirección de la flauta y la imagen integrada en los GLB. Los cortes transversales muestran ondas; los longitudinales, una sección constante. La escala de la imagen sigue el espesor del material; es una representación visual de las ondas, no geometría hueca ni una especificación industrial del paso de flauta.
 

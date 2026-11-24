@@ -249,6 +249,7 @@
   }
 
   function handleUndo() {
+    cancelVectorShape();lastParallel=null;
     if (!vectorHistory.length) {
       if (typeof vectorMessage === 'function') vectorMessage('No hay más cambios para deshacer.');
       return;
@@ -262,6 +263,7 @@
   }
 
   function handleRedo() {
+    cancelVectorShape();lastParallel=null;
     if (!vectorRedo.length) {
       if (typeof vectorMessage === 'function') vectorMessage('No hay más cambios para rehacer.');
       return;
@@ -701,6 +703,7 @@
         model = DielineEngine.rerootDielineModel(model, defaultSupportFace.id, { keepDimensionBase: true });
       }
     }
+    cancelVectorShape();lastParallel=null;
     vectorSelection = null; vectorDraft=null; vectorRedo=[];
     vectorHistory = [];
     clearTimeout(livePacdoraTimer);
@@ -2185,6 +2188,7 @@
         }
       }
       if (vectorEditing && !state.artworkEditing && state.toolMode !== 'pan' && e.button === 0) {
+        if(vectorShapePointerDown(e,canvas)){e.preventDefault();return;}
         const rawP = vectorWorldPoint(e, canvas);
         const face = state.dieline?.faces?.[vectorSelection?.face];
         const hole = face?.holes?.[vectorSelection?.index];
@@ -2244,6 +2248,7 @@
     });
 
     window.addEventListener('pointermove', (e) => {
+      if(vectorShapePointerMove(e,canvas))return;
       if (holeDrag) {
         const p = vectorWorldPoint(e, canvas);
         let dx = p.x - holeDrag.startX, dy = p.y - holeDrag.startY;
@@ -2323,7 +2328,8 @@
       }
     });
 
-    window.addEventListener('pointerup', () => {
+    window.addEventListener('pointerup', (e) => {
+      if(vectorShapePointerUp(e,canvas))return;
       state.view2D.isDragging = false;
       artworkDrag = null;
       if (boxSelect) {
@@ -2377,6 +2383,7 @@
         render2FDieline();
       }
     });
+    window.addEventListener('pointercancel',()=>{vectorGesture=null;vectorDraft=null;render2FDieline();});
   }
 
   function reset2DView() {
@@ -3703,6 +3710,7 @@
   }
 
   function resetAppToInitialState() {
+    cancelVectorShape();lastParallel=null;
     modelRevision++;
     resizeRevision++;
     clearTimeout(livePacdoraTimer);
@@ -4723,6 +4731,101 @@
   // Edits are applied to a private model snapshot until explicitly saved.
   let vectorEditing=false, vectorSelection=null;
   let vectorTool='select', vectorDraft=null, vectorPointer=null, holeDrag=null, boxSelect=null, boxSelectCandidate=null;
+  let vectorGesture=null, rectangleAnchor=null, lastParallel=null;
+  function vectorToolHint(message){
+    const hint=document.getElementById('vector-tool-hint');
+    if(hint)hint.textContent=message;
+  }
+  function cancelVectorShape(){
+    vectorGesture=null;rectangleAnchor=null;vectorDraft=null;
+    const dialog=document.getElementById('rectangle-dialog');
+    if(dialog?.open)dialog.close();
+  }
+  function createVectorRectangle(p,q,kind){
+    const model=VectorCAD.rectangle(state.dieline,p,q,kind);
+    vectorDraft=null;vectorSelection=null;
+    commitVectorEdit(model);
+    vectorToolHint(`Rectángulo ${Math.abs(q.x-p.x).toFixed(2)} × ${Math.abs(q.y-p.y).toFixed(2)} mm · Arrastra para dibujar otro · Clic: medidas X/Y · Esc: cancelar`);
+  }
+  function placeParallel(point){
+    const draft=vectorDraft;
+    const offset=VectorCAD.parallelOffset(draft.segment,point);
+    if(Math.abs(offset.distance)<0.05)throw Error('Separa la paralela al menos 0,05 mm.');
+    const s=offset.segment;
+    const model=VectorCAD.addLine(state.dieline,{x:s.x1,y:s.y1},{x:s.x2,y:s.y2},draft.kind);
+    vectorDraft=null;vectorGesture=null;vectorSelection=null;
+    commitVectorEdit(model);
+    lastParallel={segment:s,dx:offset.dx,dy:offset.dy,kind:draft.kind};
+    vectorToolHint(`Paralela a ${Math.abs(offset.distance).toFixed(2)} mm · Ctrl + Shift + S: repetir la misma distancia y lado · Esc: cancelar`);
+  }
+  function repeatParallel(){
+    if(!lastParallel||!state.dieline)return;
+    const {segment:s,dx,dy,kind}=lastParallel;
+    const source=kind==='fold'?state.dieline.foldSegments:state.dieline.cutSegments;
+    const close=(a,b)=>Math.abs(a-b)<0.001;
+    if(!source.some(t=>close(t.x1,s.x1)&&close(t.y1,s.y1)&&close(t.x2,s.x2)&&close(t.y2,s.y2) || close(t.x2,s.x1)&&close(t.y2,s.y1)&&close(t.x1,s.x2)&&close(t.y1,s.y2))){
+      lastParallel=null;vectorToolHint('Selecciona una línea y coloca una nueva paralela antes de repetir.');return;
+    }
+    const next={x1:s.x1+dx,y1:s.y1+dy,x2:s.x2+dx,y2:s.y2+dy};
+    const model=VectorCAD.addLine(state.dieline,{x:next.x1,y:next.y1},{x:next.x2,y:next.y2},kind);
+    vectorDraft=null;vectorGesture=null;vectorSelection=null;
+    commitVectorEdit(model);
+    lastParallel={segment:next,dx,dy,kind};
+    vectorToolHint(`Paralela repetida a ${Math.hypot(dx,dy).toFixed(2)} mm · Ctrl + Shift + S: repetir · Esc: cancelar`);
+  }
+  function vectorShapePointerDown(e,canvas){
+    if(!state.dieline||!['rectangle','parallel'].includes(vectorTool))return false;
+    if(e.pointerType==='touch'&&!e.isPrimary)return true;
+    if(document.getElementById('rectangle-dialog')?.open)return true;
+    const raw=vectorWorldPoint(e,canvas);
+    if(vectorTool==='rectangle'){
+      const point=vectorWorldPoint(e,canvas,true);
+      vectorDraft={point,kind:document.getElementById('vector-kind').value==='fold'?'fold':'cut'};
+      vectorPointer=point;
+    }else if(vectorDraft?.segment){
+      try{placeParallel(raw);}catch(error){vectorToolHint(error.message);}
+      return true;
+    }else{
+      const rect=canvas.getBoundingClientRect(),tf=get2DTransform(canvas,state.dieline.bounds);
+      const hit=VectorCAD.hit(state.dieline,raw,10*canvas.width/rect.width/tf.scale);
+      if(!hit){vectorToolHint('Pulsa una línea de corte o hendido para crear su paralela.');return true;}
+      vectorDraft={segment:{...VectorCAD.get(state.dieline,hit)},kind:hit.kind};
+      vectorSelection=null;vectorPointer=raw;
+    }
+    vectorGesture={pointerId:e.pointerId,clientX:e.clientX,clientY:e.clientY,moved:false};
+    canvas.setPointerCapture?.(e.pointerId);
+    render2FDieline();return true;
+  }
+  function vectorShapePointerMove(e,canvas){
+    if(!vectorEditing||!vectorDraft||!['rectangle','parallel'].includes(vectorTool))return false;
+    if(vectorGesture&&e.pointerId!==vectorGesture.pointerId)return true;
+    if(vectorGesture&&Math.hypot(e.clientX-vectorGesture.clientX,e.clientY-vectorGesture.clientY)>=4)vectorGesture.moved=true;
+    vectorPointer=vectorWorldPoint(e,canvas,vectorTool==='rectangle');
+    if(vectorTool==='rectangle')vectorToolHint(`X: ${Math.abs(vectorPointer.x-vectorDraft.point.x).toFixed(2)} mm · Y: ${Math.abs(vectorPointer.y-vectorDraft.point.y).toFixed(2)} mm · Suelta para crear · Esc: cancelar`);
+    else{
+      const offset=VectorCAD.parallelOffset(vectorDraft.segment,vectorPointer);
+      vectorToolHint(`Distancia: ${Math.abs(offset.distance).toFixed(2)} mm · Clic o soltar: colocar · Ctrl + Shift + S: repetir · Esc: cancelar`);
+    }
+    render2FDieline();return true;
+  }
+  function vectorShapePointerUp(e,canvas){
+    if(!vectorGesture||e.pointerId!==vectorGesture.pointerId)return false;
+    vectorShapePointerMove(e,canvas);
+    const gesture=vectorGesture;vectorGesture=null;
+    try{
+      if(vectorTool==='rectangle'){
+        const draft=vectorDraft;
+        if(gesture.moved){createVectorRectangle(draft.point,vectorPointer,draft.kind);}
+        else{
+          rectangleAnchor={...draft.point,kind:draft.kind};vectorDraft=null;
+          const dialog=document.getElementById('rectangle-dialog');
+          document.getElementById('rectangle-error').textContent='';
+          dialog.showModal();document.getElementById('rectangle-x').focus();document.getElementById('rectangle-x').select();
+        }
+      }else if(vectorTool==='parallel'&&gesture.moved){placeParallel(vectorPointer);}
+    }catch(error){vectorDraft=null;vectorToolHint(error.message);}
+    render2FDieline();return true;
+  }
   function vectorInside(p, poly) {
     let inside=false;
     for(let i=0,j=poly.length-1;i<poly.length;j=i++) { const a=poly[i],b=poly[j]; if ((a.y>p.y)!==(b.y>p.y) && p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x) inside=!inside; }
@@ -4885,12 +4988,15 @@
     render2FDieline();
   }
   function setVectorTool(tool) {
+    cancelVectorShape();
     vectorTool=tool;vectorDraft=null;vectorPointer=null;state.toolMode='select';
     state.artworkEditing=false;artworkDrag=null;
     const help={
       select:'Selecciona trazos arrastrando un rectángulo o pulsa sobre una línea o cota. Mayús: ortogonal. Supr: borrar.',
       dimension:'Acotar: pulsa el inicio y el final de la cota. Solo en línea recta ortogonal (X o Y) con imanes a vectores rectos.',
       line:'Pulsa el inicio y después el final de la línea. Mayús: ortogonal. Se imanta al troquel.',
+      rectangle:'Arrastra para dibujar el rectángulo · Clic sin arrastrar: medidas X/Y en mm · Esc: cancelar.',
+      parallel:'Selecciona una línea y mueve el ratón · Clic o soltar: colocar · Ctrl + Shift + S: repetir distancia y lado · Esc: cancelar.',
       circle:'Pulsa para colocar el círculo con el radio exacto. Se imanta al troquel.',
       handle:'Pulsa para colocar el asa centrada en el cursor con medidas exactas.',
       extend:'Pulsa cerca del extremo que quieres extender hasta el siguiente trazo.',
@@ -4904,6 +5010,7 @@
       if (btn) btn.classList.toggle('active', tool===key);
     }
     document.getElementById('vector-help').textContent=help[tool]+' Mayús: ortogonal / desplazar · Esc: cancelar.';
+    vectorToolHint(help[tool]);
     document.getElementById('vector-value-label').hidden=!['chamfer','fillet'].includes(tool);
     if (tool === 'dimension') {
       selectDimType(state.activeDimType || 'L');
@@ -5100,6 +5207,18 @@
   }
   function drawVectorDraft(ctx,tf,dpr) {
     if (!vectorEditing) return;
+    if(vectorDraft&&vectorPointer&&['rectangle','parallel'].includes(vectorTool)){
+      ctx.save();ctx.strokeStyle=vectorDraft.kind==='fold'?'#e5007d':'#009ee3';ctx.lineWidth=1.5*dpr;ctx.setLineDash([5*dpr,4*dpr]);
+      ctx.beginPath();
+      if(vectorTool==='rectangle'){
+        const p=vectorDraft.point,q=vectorPointer;
+        ctx.rect(tf.toScreenX(p.x),tf.toScreenY(p.y),tf.toScreenX(q.x)-tf.toScreenX(p.x),tf.toScreenY(q.y)-tf.toScreenY(p.y));
+      }else{
+        const s=VectorCAD.parallelOffset(vectorDraft.segment,vectorPointer).segment;
+        ctx.moveTo(tf.toScreenX(s.x1),tf.toScreenY(s.y1));ctx.lineTo(tf.toScreenX(s.x2),tf.toScreenY(s.y2));
+      }
+      ctx.stroke();ctx.restore();return;
+    }
 
     // A. Render live rectangular marquee crossing selection
     if (boxSelect && Math.hypot(boxSelect.curX - boxSelect.startX, boxSelect.curY - boxSelect.startY) > 2) {
@@ -5493,6 +5612,7 @@
     if (controls) controls.hidden = false;
     const toggle = on => {
       vectorEditing = on;
+      if(!on)cancelVectorShape();
       if (controls) controls.hidden = false;
       const toggleBtn = document.getElementById('vector-toggle');
       if (toggleBtn?.setAttribute) toggleBtn.setAttribute('aria-expanded', String(on));
@@ -5514,13 +5634,28 @@
     if (toggleBtnEl) toggleBtnEl.onclick = () => toggle(!vectorEditing);
     const closeBtnEl = document.getElementById('vector-close');
     if (closeBtnEl) closeBtnEl.onclick = () => toggle(false);
-    for(const tool of ['select','dimension','line','circle','handle','extend','trim','chamfer','fillet','scale']) {
+    for(const tool of ['select','dimension','line','rectangle','parallel','circle','handle','extend','trim','chamfer','fillet','scale']) {
       const btn = document.getElementById('vector-tool-'+tool);
       if (btn) btn.onclick = () => {
         if (!vectorEditing) toggle(true);
         setVectorTool(tool);
       };
     }
+
+    const rectangleDialog=document.getElementById('rectangle-dialog');
+    const rectangleForm=document.getElementById('rectangle-form');
+    if(rectangleForm)rectangleForm.onsubmit=e=>{
+      e.preventDefault();if(!rectangleAnchor)return;
+      const x=Number(document.getElementById('rectangle-x').value),y=Number(document.getElementById('rectangle-y').value);
+      try{
+        if(!Number.isFinite(x)||!Number.isFinite(y)||x<0.05||y<0.05)throw Error('Introduce X e Y mayores o iguales a 0,05 mm.');
+        createVectorRectangle(rectangleAnchor,{x:rectangleAnchor.x+x,y:rectangleAnchor.y+y},rectangleAnchor.kind);
+        rectangleAnchor=null;rectangleDialog.close();
+      }catch(error){document.getElementById('rectangle-error').textContent=error.message;}
+    };
+    const rectangleCancel=document.getElementById('rectangle-cancel');
+    if(rectangleCancel)rectangleCancel.onclick=()=>{cancelVectorShape();render2FDieline();};
+    if(rectangleDialog)rectangleDialog.oncancel=()=>{rectangleAnchor=null;vectorDraft=null;vectorGesture=null;};
 
     // Herramienta Escalar: origen por defecto (centro del diseño) + factor de multiplicación
     const btnScaleReset = document.getElementById('vector-btn-scale-reset-origin');
@@ -5824,7 +5959,13 @@
     }
 
     window.addEventListener('keydown', e => {
+      const target=e.target;
+      const isTyping=target&&(target.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(target.tagName));
+      if(vectorEditing&&!isTyping&&!rectangleDialog?.open&&(e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==='s'){
+        e.preventDefault();if(!e.repeat){try{repeatParallel();}catch(error){vectorToolHint(error.message);}}return;
+      }
       if (e.key === 'Escape' && vectorEditing) {
+        cancelVectorShape();
         vectorDraft = null; vectorSelection = null; boxSelect = null; boxSelectCandidate = null;
         vectorMessage('Operación cancelada.');
         vectorRefreshControls();
