@@ -38,3 +38,11 @@ Ejecuta `iniciar_motor_3d.bat` o ejecuta `node server.js` y abre http://localhos
 - Se pueden exportar SVG, DXF, PDF, GLB y PNG. El formato AI nativo no está implementado; PDF y SVG se pueden abrir en Illustrator.
 
 El antiguo extractor de catálogo remoto está desactivado.
+
+### Chaflanes y biblioteca versionada
+
+En Chaflanar, pulsa **SELECCIONA SOLAPAS** y marca o desmarca solapas en el plano 2D o en el visor 3D. El cuerpo y la pestaña de pegado quedan excluidos. Ajusta tamaño y ángulo; «Listo», cerrar la ventana o cambiar de sección conserva los cambios, incluido el último movimiento del deslizador.
+
+Los archivos de `assets/user-models` son las instantáneas maestras; no se sobrescriben al editar un troquel abierto. Incluye los nuevos JSON al hacer commit y push. `node scripts/prepare-user-library.js --import-local` incorpora los modelos locales de este equipo sin sustituir identificadores existentes. La compilación regenera `assets/user-models.js` para incluirlos en el ejecutable. Para que los nuevos guardados entren directamente en el repositorio, usa el ejecutable dentro de su carpeta `dist` o el servidor local del proyecto.
+
+Verificación: `npm test`, `cargo test --manifest-path src-tauri/Cargo.toml` y `node scripts/verify-chamfer-library.js` (Chrome instalado, o `CHROME_PATH`). La prueba de navegador guarda sus muestras únicamente en `dist/verificacion-chaflan`.
