@@ -64,26 +64,6 @@ fn validate_library_model(model: &Value) -> Result<u64, String> {
     Ok(id)
 }
 
-// A build launched from the project saves snapshots next to the source so Git sees them.
-fn repository_library_from(start: &std::path::Path) -> Option<std::path::PathBuf> {
-    for root in start.ancestors() {
-        if root.join("src-tauri/Cargo.toml").is_file() {
-            if let Ok(bytes) = std::fs::read(root.join("package.json")) {
-                if let Ok(package) = serde_json::from_slice::<Value>(&bytes) {
-                    if package["name"].as_str() == Some("troqueles-vicente") {
-                        return Some(root.join("assets/user-models"));
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-fn repository_library() -> Option<std::path::PathBuf> {
-    std::env::current_exe().ok().and_then(|p| repository_library_from(&p))
-        .or_else(|| std::env::current_dir().ok().and_then(|p| repository_library_from(&p)))
-}
-
 #[tauri::command]
 async fn load_library_models(app: tauri::AppHandle) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -100,6 +80,42 @@ async fn add_library_model(app: tauri::AppHandle, model: Value) -> Result<Value,
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         model_catalog::save(&local, &model_catalog::catalog_directory(&exe), &model)
     }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn replace_library_model(app: tauri::AppHandle, model: Value) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let local = app.path().app_data_dir().map_err(|e| e.to_string())?.join("library");
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        model_catalog::replace(&local, &model_catalog::catalog_directory(&exe), &model)
+    }).await.map_err(|e| e.to_string())?
+}
+
+fn store_library_model_overwrite(directory: &std::path::Path, model: &Value) -> Result<(), String> {
+    let id = validate_library_model(model)?;
+    let bytes = serde_json::to_vec(model).map_err(|e| e.to_string())?;
+    if bytes.len() > 8_000_000 {
+        return Err("El modelo supera el límite de 8 MB".into());
+    }
+    std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+    let destination = directory.join(format!("{}.json", id));
+    let temporary = directory.join(format!("{}.replace.tmp", id));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .map_err(|e| e.to_string())?;
+    let written = file.write_all(&bytes).and_then(|_| file.sync_all());
+    drop(file);
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error.to_string());
+    }
+    let renamed = std::fs::rename(&temporary, &destination).map_err(|e| e.to_string());
+    if renamed.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    renamed
 }
 
 fn store_library_model(directory: &std::path::Path, model: &Value) -> Result<(), String> {
@@ -138,7 +154,9 @@ mod tests {
     #[test]
     fn finds_repository_from_distributed_executable() {
         let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        assert_eq!(repository_library_from(&project.join("dist/app.exe")), Some(project.join("assets/user-models")));
+        assert_eq!(model_catalog::catalog_directory(&project.join("dist/app.exe")), project.join("assets/user-models"));
+        let sibling_exe = project.parent().unwrap().join("Troqueles-Vicente.exe");
+        assert_eq!(model_catalog::catalog_directory(&sibling_exe), project.join("assets/user-models"));
     }
 
     #[test]
@@ -305,7 +323,8 @@ fn main() {
             save_project,
             load_projects,
             load_library_models,
-            add_library_model
+            add_library_model,
+            replace_library_model
         ])
         .run(tauri::generate_context!())
         .expect("No se pudo iniciar Troqueles Vicente");

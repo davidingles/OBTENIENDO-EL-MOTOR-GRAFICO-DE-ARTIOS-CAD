@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use crate::{store_library_model, validate_library_model};
+use crate::{store_library_model, store_library_model_overwrite, validate_library_model};
 
 fn is_project(path: &Path) -> bool {
     path.join("package.json").is_file()
@@ -94,6 +94,15 @@ pub fn save(local: &Path, catalog: &Path, model: &Value) -> Result<Value, String
     Ok(json!({"warnings": warnings, "catalogPath": catalog}))
 }
 
+pub fn replace(local: &Path, catalog: &Path, model: &Value) -> Result<Value, String> {
+    store_library_model_overwrite(local, model)?;
+    let warnings = match store_library_model_overwrite(catalog, model) {
+        Ok(()) => vec![],
+        Err(error) => vec![format!("Modelo guardado en este equipo, pero no se pudo actualizar el catálogo: {}", error)],
+    };
+    Ok(json!({"warnings": warnings, "catalogPath": catalog}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,6 +130,11 @@ mod tests {
         // A failed project write is visible; the local save remains recoverable.
         let blocked = base.join("blocked"); std::fs::write(&blocked, b"file").unwrap();
         assert_eq!(save(&local, &blocked, &model).unwrap()["warnings"].as_array().unwrap().len(), 1);
+        assert_eq!(replace(&local, &catalog, &changed).unwrap()["warnings"], json!([]));
+        let updated = load_and_migrate(&local, &catalog).unwrap();
+        assert_eq!(updated["models"][0], changed);
+        assert_eq!(updated["warnings"], json!([]));
+        assert_eq!(read_models(&catalog).unwrap().0[0], changed);
         std::fs::remove_dir_all(base).unwrap();
     }
 }

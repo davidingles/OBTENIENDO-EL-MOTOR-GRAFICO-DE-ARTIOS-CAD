@@ -163,6 +163,7 @@
     activeArtworkIndex: -1,
     artworkEditing: false,
     hingeAngles: {},
+    customHingeTargetAngles: {},
     selectedHinges: new Set(),
     hingeSelectionMode: false,
     pickingBaseMode: false,
@@ -548,6 +549,116 @@
     }
   }
 
+  function syncFoldOrderToDieline(markModified = false) {
+    const payload = {
+      steps: state.foldOrderSteps || 0,
+      map: { ...(state.customFoldOrder || {}) },
+      targetAngles: { ...(state.customHingeTargetAngles || {}) }
+    };
+    if (state.dieline) state.dieline.foldOrder = payload;
+    if (state.baseDieline) state.baseDieline.foldOrder = JSON.parse(JSON.stringify(payload));
+    if (state.parametricDieline) state.parametricDieline.foldOrder = JSON.parse(JSON.stringify(payload));
+    if (markModified && state.dieline) {
+      state.isModelModified = true;
+      if (typeof updateHeaderActiveModelUI === 'function') updateHeaderActiveModelUI();
+    }
+  }
+
+  function getFacesForFoldStep(step) {
+    const faceIds = [];
+    for (const [fid, st] of Object.entries(state.customFoldOrder || {})) {
+      if (st === step) faceIds.push(fid);
+    }
+    return faceIds;
+  }
+
+  function moveFoldOrderStep(fromStep, toStep) {
+    const total = state.foldOrderSteps || 0;
+    if (fromStep < 1 || fromStep > total || toStep < 1 || toStep > total || fromStep === toStep) return;
+    const nextOrder = {};
+    for (const [fid, st] of Object.entries(state.customFoldOrder || {})) {
+      if (st === fromStep) nextOrder[fid] = toStep;
+      else if (st === toStep) nextOrder[fid] = fromStep;
+      else nextOrder[fid] = st;
+    }
+    state.customFoldOrder = nextOrder;
+    if (state.activeFoldOrderStep === fromStep) state.activeFoldOrderStep = toStep;
+    else if (state.activeFoldOrderStep === toStep) state.activeFoldOrderStep = fromStep;
+    syncFoldOrderToDieline(true);
+    renderFoldOrderUI();
+    updateSelectionHighlight();
+    render2FDieline();
+  }
+
+  function toggleFaceInActiveFoldStep(faceId) {
+    if (!state.activeFoldOrderStep || faceId === null || faceId === undefined) return false;
+    if (String(faceId) === String(state.dieline?.rootFaceId)) return false;
+    if (state.customFoldOrder[faceId] === state.activeFoldOrderStep) {
+      delete state.customFoldOrder[faceId];
+    } else {
+      state.customFoldOrder[faceId] = state.activeFoldOrderStep;
+    }
+    state.customFoldOrderCleared = false;
+    syncFoldOrderToDieline(true);
+    renderFoldOrderUI();
+    updateSelectionHighlight();
+    render2FDieline();
+    return true;
+  }
+
+  function startFoldOrderFlow() {
+    if (state.activeFoldOrderStep) {
+      finishFoldOrderFlow();
+      return;
+    }
+    state.hingeSelectionMode = false;
+    updateHingeSelectionUI();
+    resetPickModes();
+    state.customFoldOrderCleared = false;
+    if (!state.foldOrderSteps || state.foldOrderSteps < 1) {
+      state.foldOrderSteps = 1;
+      state.activeFoldOrderStep = 1;
+    } else {
+      const lastHasFaces = getFacesForFoldStep(state.foldOrderSteps).length > 0;
+      if (lastHasFaces) {
+        state.foldOrderSteps += 1;
+      }
+      state.activeFoldOrderStep = state.foldOrderSteps;
+    }
+    const c2d = document.getElementById('canvas-2d');
+    if (c2d) c2d.style.cursor = 'crosshair';
+    renderFoldOrderUI();
+    updateSelectionHighlight();
+    render2FDieline();
+  }
+
+  function advanceNextFoldStep() {
+    state.hingeSelectionMode = false;
+    updateHingeSelectionUI();
+    resetPickModes();
+    state.customFoldOrderCleared = false;
+    state.foldOrderSteps = (state.foldOrderSteps || 0) + 1;
+    state.activeFoldOrderStep = state.foldOrderSteps;
+    const c2d = document.getElementById('canvas-2d');
+    if (c2d) c2d.style.cursor = 'crosshair';
+    renderFoldOrderUI();
+    updateSelectionHighlight();
+    render2FDieline();
+  }
+
+  function finishFoldOrderFlow() {
+    while (state.foldOrderSteps > 0 && getFacesForFoldStep(state.foldOrderSteps).length === 0) {
+      state.foldOrderSteps -= 1;
+    }
+    state.activeFoldOrderStep = null;
+    const c2d = document.getElementById('canvas-2d');
+    if (c2d) c2d.style.cursor = '';
+    syncFoldOrderToDieline(false);
+    renderFoldOrderUI();
+    updateSelectionHighlight();
+    render2FDieline();
+  }
+
   function deleteFoldOrderStep(stepToRemove) {
     const nextOrder = {};
     for (const [fid, st] of Object.entries(state.customFoldOrder || {})) {
@@ -563,8 +674,9 @@
     }
     const c2d = document.getElementById('canvas-2d');
     if (c2d) c2d.style.cursor = state.activeFoldOrderStep ? 'crosshair' : '';
+    syncFoldOrderToDieline(true);
     renderFoldOrderUI();
-    setMasterFold(state.masterFold);
+    updateSelectionHighlight();
     render2FDieline();
   }
 
@@ -572,50 +684,119 @@
     state.foldOrderSteps = 0;
     state.activeFoldOrderStep = null;
     state.customFoldOrder = {};
-    state.customFoldOrderCleared = true;
+    state.customFoldOrderCleared = false;
     const c2d = document.getElementById('canvas-2d');
     if (c2d) c2d.style.cursor = '';
+    syncFoldOrderToDieline(true);
     renderFoldOrderUI();
-    setMasterFold(0);
+    updateSelectionHighlight();
     render2FDieline();
   }
 
   function renderFoldOrderUI() {
     const container = document.getElementById('fold-order-steps');
+    const btnStart = document.getElementById('btn-start-fold-order');
+    const btnNext = document.getElementById('btn-next-fold-step');
+    const btnFinish = document.getElementById('btn-finish-fold-order');
+    const status = document.getElementById('fold-order-status');
+    const isEditing = Boolean(state.activeFoldOrderStep);
+
+    if (btnStart) {
+      btnStart.classList.toggle('active', isEditing);
+      btnStart.textContent = isEditing ? `Editando doblez ${state.activeFoldOrderStep}` : 'Establecer orden';
+    }
+    if (btnNext) {
+      btnNext.classList.toggle('hidden', !isEditing);
+    }
+    if (btnFinish) {
+      btnFinish.classList.toggle('hidden', !isEditing);
+    }
+    if (status) {
+      if (isEditing) {
+        const count = getFacesForFoldStep(state.activeFoldOrderStep).length;
+        status.innerHTML = `<span style="color:#0284c7;font-weight:600;">Doblez ${state.activeFoldOrderStep} activo:</span> selecciona una o varias caras en 2D o 3D (${count} asignada${count === 1 ? '' : 's'}) y pulsa «Siguiente doblez».`;
+      } else if (state.foldOrderSteps > 0) {
+        status.innerHTML = `<strong>${state.foldOrderSteps}</strong> doblez${state.foldOrderSteps === 1 ? '' : 'es'} guardado${state.foldOrderSteps === 1 ? '' : 's'}. Usa <strong>↑ / ↓</strong> para cambiar el orden o toca un doblez para editar sus caras.`;
+      } else {
+        status.textContent = 'Pulsa «Establecer orden», selecciona una o varias caras en 2D o 3D y pulsa «Siguiente doblez» hasta terminar.';
+      }
+    }
+
     if (!container) return;
     container.innerHTML = '';
+    const faceMap = new Map((state.dieline?.faces || []).map(f => [String(f.id), f]));
     for (let step = 1; step <= state.foldOrderSteps; step++) {
-      const pill = document.createElement('div');
-      pill.className = 'fold-step-pill' + (state.activeFoldOrderStep === step ? ' active' : '');
+      const fids = getFacesForFoldStep(step);
+      const faceNames = fids.map(fid => {
+        const f = faceMap.get(String(fid));
+        return f ? (f.name || `Cara ${fid}`) : `Cara ${fid}`;
+      });
+      const row = document.createElement('div');
+      row.className = 'fold-order-step-row' + (state.activeFoldOrderStep === step ? ' active' : '');
 
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn-fold-step';
-      btn.textContent = String(step);
-      btn.title = `Paso ${step}: pincha en el 2D las áreas que doblan en el turno ${step}`;
-      btn.addEventListener('click', () => {
+      const mainBtn = document.createElement('button');
+      mainBtn.type = 'button';
+      mainBtn.className = 'fold-order-step-main';
+      mainBtn.title = `Doblez ${step}: pincha para seleccionar o quitar caras en 2D o 3D`;
+      mainBtn.innerHTML = `
+        <span class="fold-order-step-title">Doblez ${step} (${fids.length})</span>
+        <span class="fold-order-step-faces">${faceNames.length ? faceNames.join(', ') : 'Sin caras asignadas'}</span>
+      `;
+      mainBtn.addEventListener('click', () => {
         state.activeFoldOrderStep = state.activeFoldOrderStep === step ? null : step;
         if (state.activeFoldOrderStep) {
+          state.hingeSelectionMode = false;
+          updateHingeSelectionUI();
           resetPickModes();
         }
         const c2d = document.getElementById('canvas-2d');
         if (c2d) c2d.style.cursor = state.activeFoldOrderStep ? 'crosshair' : '';
         renderFoldOrderUI();
+        updateSelectionHighlight();
+        render2FDieline();
+      });
+
+      const actions = document.createElement('div');
+      actions.className = 'fold-order-step-actions';
+
+      const upBtn = document.createElement('button');
+      upBtn.type = 'button';
+      upBtn.className = 'fold-order-icon-btn';
+      upBtn.textContent = '↑';
+      upBtn.title = `Subir doblez ${step} antes`;
+      upBtn.disabled = step === 1;
+      upBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        moveFoldOrderStep(step, step - 1);
+      });
+
+      const downBtn = document.createElement('button');
+      downBtn.type = 'button';
+      downBtn.className = 'fold-order-icon-btn';
+      downBtn.textContent = '↓';
+      downBtn.title = `Bajar doblez ${step} después`;
+      downBtn.disabled = step === state.foldOrderSteps;
+      downBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        moveFoldOrderStep(step, step + 1);
       });
 
       const delBtn = document.createElement('button');
       delBtn.type = 'button';
-      delBtn.className = 'btn-fold-step-del';
+      delBtn.className = 'fold-order-icon-btn danger';
       delBtn.textContent = '×';
-      delBtn.title = `Borrar paso ${step}`;
+      delBtn.title = `Borrar doblez ${step}`;
       delBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         deleteFoldOrderStep(step);
       });
 
-      pill.appendChild(btn);
-      pill.appendChild(delBtn);
-      container.appendChild(pill);
+      actions.appendChild(upBtn);
+      actions.appendChild(downBtn);
+      actions.appendChild(delBtn);
+      row.appendChild(mainBtn);
+      row.appendChild(actions);
+      container.appendChild(row);
     }
   }
 
@@ -739,13 +920,16 @@
     document.getElementById('btn-set-base')?.classList.toggle('hidden',model.isPacdoraModel);
 
     state.hingeAngles = {};
+    const savedFold = model?.foldOrder;
+    state.customHingeTargetAngles = savedFold?.targetAngles ? { ...savedFold.targetAngles } : {};
     for (const h of model.hinges) {
       state.hingeAngles[h.id] = 0;
     }
-    state.foldOrderSteps = 0;
+    state.foldOrderSteps = Number(savedFold?.steps) > 0 ? Number(savedFold.steps) : 0;
     state.activeFoldOrderStep = null;
-    state.customFoldOrder = {};
+    state.customFoldOrder = savedFold?.map ? { ...savedFold.map } : {};
     state.customFoldOrderCleared = false;
+    syncFoldOrderToDieline(false);
     if (typeof renderFoldOrderUI === 'function') renderFoldOrderUI();
 
     syncParametricInputsUI(model);
@@ -768,20 +952,101 @@
     if (state.activeTab === 'details') renderDetailsTabUI();
   }
 
+  function hasInteractiveRepairModal() {
+    if (typeof HTMLDialogElement === 'undefined') return false;
+    const dlg = document.getElementById('open-endpoints-dialog');
+    return Boolean(dlg && dlg instanceof HTMLDialogElement && typeof dlg.showModal === 'function');
+  }
+
+  function promptOpenEndpointsRepair(report) {
+    if (!report || !report.totalLoose || !hasInteractiveRepairModal()) {
+      return Promise.resolve(false);
+    }
+    const dialog = document.getElementById('open-endpoints-dialog');
+    const summary = document.getElementById('open-endpoints-summary');
+    const btnKeep = document.getElementById('open-endpoints-keep');
+    const btnRepair = document.getElementById('open-endpoints-repair');
+    if (summary) {
+      const parts = [];
+      if (report.cutLoose > 0) parts.push(`${report.cutLoose} de corte`);
+      if (report.foldLoose > 0) parts.push(`${report.foldLoose} de hendido`);
+      const detail = parts.length ? ` (${parts.join(' y ')})` : '';
+      let msg = `Se han detectado ${report.totalLoose} extremo${report.totalLoose === 1 ? '' : 's'} sin conectar${detail}.`;
+      if (report.repairableCount > 0) {
+        const actions = [];
+        if (report.extendCount > 0) actions.push(`${report.extendCount} prolongación${report.extendCount === 1 ? '' : 'es'}`);
+        if (report.trimCount > 0) actions.push(`${report.trimCount} recorte${report.trimCount === 1 ? '' : 's'}`);
+        msg += ` Se pueden reparar ${report.repairableCount} (${actions.join(', ')}).`;
+      }
+      if (report.unchangedCount > 0) {
+        msg += ` ${report.unchangedCount} sin cruce alcanzable quedará${report.unchangedCount === 1 ? '' : 'n'} donde está${report.unchangedCount === 1 ? '' : 'n'}.`;
+      }
+      msg += ' ¿Deseas proceder con la reparación antes de abrir el troquel?';
+      summary.textContent = msg;
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (value) => {
+        if (settled) return;
+        settled = true;
+        btnKeep.onclick = null;
+        btnRepair.onclick = null;
+        dialog.oncancel = null;
+        if (dialog.open && typeof dialog.close === 'function') dialog.close();
+        resolve(value);
+      };
+      btnKeep.onclick = () => done(false);
+      btnRepair.onclick = () => done(true);
+      dialog.oncancel = (ev) => { ev.preventDefault(); done(false); };
+      dialog.showModal();
+    });
+  }
+
+  function applyRepairedParsedSegments(parsed) {
+    const repaired = DielineEngine.repairOpenEndpoints(parsed.cutSegmentsMm, parsed.foldSegmentsMm);
+    return {
+      ...parsed,
+      cutSegmentsMm: repaired.cutSegments,
+      foldSegmentsMm: repaired.foldSegments
+    };
+  }
+
   function loadSVGString(svgString, fileName, animateIntro = false) {
     try {
-      modelRevision++;
+      const revision = ++modelRevision;
       state.svgText = svgString;
       state.activeFefcoEntry = null;
-    state.activeModelDisplayName = '';
-    state.isModelModified = false;
-    updateHeaderActiveModelUI();
+      state.activeModelDisplayName = '';
+      state.isModelModified = false;
+      updateHeaderActiveModelUI();
       const quickSel = document.getElementById('fefco-quick-select');
       if (quickSel) quickSel.value = '__SVG__';
 
-      const model = DielineEngine.buildDielineModel(svgString);
-      state.boardCode='C1';state.caliper=1.5;
-      applyNewDielineModel(model, fileName || 'troquel.svg', animateIntro, true);
+      const parsed = DielineEngine.parseSVGDieline(svgString);
+      const report = DielineEngine.inspectOpenEndpoints(parsed.cutSegmentsMm, parsed.foldSegmentsMm);
+
+      const finish = (shouldRepair) => {
+        if (revision !== modelRevision) return;
+        try {
+          const finalParsed = shouldRepair ? applyRepairedParsedSegments(parsed) : parsed;
+          const model = DielineEngine.buildDielineModelFromParsed(finalParsed);
+          state.boardCode = 'C1'; state.caliper = 1.5;
+          applyNewDielineModel(model, fileName || 'troquel.svg', animateIntro, true);
+          if (shouldRepair) {
+            state.isModelModified = true;
+            updateHeaderActiveModelUI();
+          }
+        } catch (err) {
+          console.error('Error procesando el archivo SVG:', err);
+          alert('Error al procesar el archivo SVG: ' + err.message);
+        }
+      };
+
+      if (report.totalLoose > 0 && hasInteractiveRepairModal()) {
+        promptOpenEndpointsRepair(report).then(finish);
+      } else {
+        finish(false);
+      }
     } catch (err) {
       console.error('Error procesando el archivo SVG:', err);
       alert('Error al procesar el archivo SVG: ' + err.message);
@@ -851,7 +1116,22 @@
         state.svgText=fefcoEntry.svgText || '';
         state.boardCode=fefcoEntry.boardCode;
         state.caliper=UserLibrary.boardThicknessMm[fefcoEntry.boardCode]||1.5;
-        applyNewDielineModel(JSON.parse(JSON.stringify(fefcoEntry.geometry)),fefcoEntry.name,animateIntro);
+        let model = JSON.parse(JSON.stringify(fefcoEntry.geometry));
+        let repaired = false;
+        const report = DielineEngine.inspectOpenEndpoints(model.cutSegments, model.foldSegments);
+        if (report.totalLoose > 0 && hasInteractiveRepairModal()) {
+          const shouldRepair = await promptOpenEndpointsRepair(report);
+          if (revision !== modelRevision) return;
+          if (shouldRepair) {
+            model = DielineEngine.repairDielineModel(model).model;
+            repaired = true;
+          }
+        }
+        applyNewDielineModel(model, fefcoEntry.name, animateIntro, repaired);
+        if (repaired) {
+          state.isModelModified = true;
+          updateHeaderActiveModelUI();
+        }
         return;
       }
       const fullEntry = await resolveFullPacdoraModel(fefcoEntry);
@@ -877,10 +1157,24 @@
         quickSel.value = String(fullEntry.num);
       }
 
-      const model = DielineEngine.buildDielineModelFromPacdora(fullEntry.knifeData, fullEntry);
+      let model = DielineEngine.buildDielineModelFromPacdora(fullEntry.knifeData, fullEntry);
+      let repaired = false;
+      const report = DielineEngine.inspectOpenEndpoints(model.cutSegments, model.foldSegments);
+      if (report.totalLoose > 0 && hasInteractiveRepairModal()) {
+        const shouldRepair = await promptOpenEndpointsRepair(report);
+        if (revision !== modelRevision) return;
+        if (shouldRepair) {
+          model = DielineEngine.repairDielineModel(model).model;
+          repaired = true;
+        }
+      }
       const codePrefix = fullEntry.fefcoCode ? `${fullEntry.fefcoCode} (#${fullEntry.num})` : `#${fullEntry.num}`;
       const title = `${codePrefix} · ${nombreModelo(fullEntry)}`;
-      applyNewDielineModel(model, title, animateIntro);
+      applyNewDielineModel(model, title, animateIntro, repaired);
+      if (repaired) {
+        state.isModelModified = true;
+        updateHeaderActiveModelUI();
+      }
     } catch (err) {
       console.error('Error cargando modelo del catálogo:', err);
       alert('Error al construir el modelo: ' + err.message);
@@ -1459,6 +1753,29 @@
           faceHolder.add(knuckleMesh);
         }
 
+        const p1Local = new THREE.Vector3(p1_3d.x - originOffset3D.x, p1_3d.y - originOffset3D.y, 0);
+        const p2Local = new THREE.Vector3(p2_3d.x - originOffset3D.x, p2_3d.y - originOffset3D.y, 0);
+
+        // Resaltado 3D para hendidos seleccionados en 'Control de Hendidos'
+        const selHingePts = [
+          new THREE.Vector3(p1Local.x, p1Local.y, -coreRadius - 0.35),
+          new THREE.Vector3(p2Local.x, p2Local.y, -coreRadius - 0.35),
+          new THREE.Vector3(p1Local.x, p1Local.y, +coreRadius + 0.35),
+          new THREE.Vector3(p2Local.x, p2Local.y, +coreRadius + 0.35)
+        ];
+        const selHingeMat = new THREE.LineBasicMaterial({
+          color: 0x0ea5e9,
+          depthTest: false,
+          transparent: true,
+          opacity: 0.95
+        });
+        const hingeHighlightMesh = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(selHingePts), selHingeMat);
+        hingeHighlightMesh.name = `CAD_Helper_SelHinge_${hinge.id}`;
+        hingeHighlightMesh.userData.isCADHelper = true;
+        hingeHighlightMesh.renderOrder = 25;
+        hingeHighlightMesh.visible = state.selectedHinges?.has(hinge.id) || false;
+        faceHolder.add(hingeHighlightMesh);
+
         // Grupo pivote anclado en p1_3d con z = 0 (centro exacto del espesor)
         const pivotGroup = new THREE.Group();
         pivotGroup.name = `Pivot_${hinge.id}`;
@@ -1479,6 +1796,10 @@
             p1_3d.y - originOffset3D.y,
             0
           ),
+          p1Local,
+          p2Local,
+          faceHolder,
+          hingeHighlightMesh,
           hinge,
           childFace,
           parentFace: face
@@ -1514,6 +1835,9 @@
    * Cada área móvil termina a 90° respecto a su padre, sin sobreplegado.
    */
   function computeHingeAngleAtProgress(hinge, childFace, progressT, sequenceMode) {
+    const hasCustomAngle = state.customHingeTargetAngles && state.customHingeTargetAngles[hinge.id] !== undefined;
+    const customTargetDeg = hasCustomAngle ? Number(state.customHingeTargetAngles[hinge.id]) : null;
+
     // Orden de plegado personalizado por pasos (1, 2, 3...) o reseteado por el usuario
     const hasCustomOrder = state.foldOrderSteps > 0 || state.customFoldOrderCleared;
     if (sequenceMode === 'phased' && hasCustomOrder) {
@@ -1525,20 +1849,21 @@
       const start = (step - 1) / totalSteps;
       const end = step / totalSteps;
       const t = Math.max(0, Math.min(1, (progressT - start) / Math.max(1e-5, end - start)));
-      const direction = Math.sign(hinge.defaultAngle) || 1;
-      return +(direction * 90 * t * t * (3 - 2 * t)).toFixed(2);
+      const targetDeg = hasCustomAngle ? customTargetDeg : ((Math.sign(hinge.defaultAngle) || 1) * 90);
+      return +(targetDeg * t * t * (3 - 2 * t)).toFixed(2);
     }
 
-    // Preserve catalog timing and fold direction, but enforce a quarter turn.
+    // Preserve catalog timing and fold direction, respecting custom target angle if set.
     if (sequenceMode === 'phased' && hinge.animSteps && hinge.animSteps.length > 0) {
       const start = Math.min(...hinge.animSteps.map(step => step.start));
       const end = Math.max(...hinge.animSteps.map(step => step.end));
       const direction = Math.sign(hinge.animSteps.reduce((sum, step) => sum + step.deltaDeg, 0)) || Math.sign(hinge.defaultAngle) || 1;
+      const targetDeg = hasCustomAngle ? customTargetDeg : (direction * 90);
       const t = Math.max(0, Math.min(1, (progressT-start)/Math.max(1e-5, end-start)));
-      return +(direction*90*t*t*(3-2*t)).toFixed(2);
+      return +(targetDeg * t * t * (3 - 2 * t)).toFixed(2);
     }
 
-    const maxDeg = (Math.sign(hinge.defaultAngle) || 1) * 90;
+    const maxDeg = hasCustomAngle ? customTargetDeg : ((Math.sign(hinge.defaultAngle) || 1) * 90);
 
     let localT = progressT;
     if (sequenceMode === 'phased' && childFace) {
@@ -1819,12 +2144,21 @@
     root.updateMatrixWorld(true);
     root.bind(new THREE.Skeleton(bones));
     for (const data of pivots) {
-      const angle = Math.max(-90, Math.min(90, state.hingeAngles[data.hinge.id] || 0));
+      const angle = Math.max(-180, Math.min(180, state.hingeAngles[data.hinge.id] || 0));
       boneByPivot.get(data.object).setRotationFromAxisAngle(data.axis3d, -THREE.MathUtils.degToRad(angle));
     }
     root.updateMatrixWorld(true);
     root.skeleton.update();
-    root.userData = {units:'meters', boardCode:state.boardCode, thicknessMm:UserLibrary.boardThicknessMm[state.boardCode], dimensionsMm:{length:state.paramL, width:state.paramW, height:state.paramH}};
+    root.userData = {
+      units: 'meters',
+      preserveInitialPose: true,
+      boardCode: state.boardCode,
+      thicknessMm: UserLibrary.boardThicknessMm[state.boardCode],
+      dimensionsMm: { length: state.paramL, width: state.paramW, height: state.paramH },
+      foldOrderSteps: state.foldOrderSteps || 0,
+      customFoldOrder: { ...(state.customFoldOrder || {}) },
+      customHingeTargetAngles: { ...(state.customHingeTargetAngles || {}) }
+    };
     return {root, clips:buildBlenderAnimationClips()};
   }
 
@@ -2129,14 +2463,8 @@
       }
       if (state.activeFoldOrderStep && e.button === 0) {
         const hitFace = hitTest2DCanvas(e);
-        if (hitFace && hitFace.id !== state.dieline?.rootFaceId) {
-          if (state.customFoldOrder[hitFace.id] === state.activeFoldOrderStep) {
-            delete state.customFoldOrder[hitFace.id];
-          } else {
-            state.customFoldOrder[hitFace.id] = state.activeFoldOrderStep;
-          }
-          setMasterFold(state.masterFold);
-          render2FDieline();
+        if (hitFace) {
+          toggleFaceInActiveFoldStep(hitFace.id);
         }
         return;
       }
@@ -2182,6 +2510,7 @@
               state.selectedHinges.add(closestH.id);
             }
             updateHingeSelectionUI();
+            updateSelectionHighlight();
             render2FDieline();
             return;
           }
@@ -2204,7 +2533,11 @@
             vectorRefreshControls();
             return;
           }
-          boxSelectCandidate = { startX: rawP.x, startY: rawP.y, curX: rawP.x, curY: rawP.y, e };
+          boxSelectCandidate = { startX: rawP.x, startY: rawP.y, curX: rawP.x, curY: rawP.y, e, mode: 'select' };
+          return;
+        }
+        if (vectorTool === 'erase' || vectorTool === 'erase-partial') {
+          boxSelectCandidate = { startX: rawP.x, startY: rawP.y, curX: rawP.x, curY: rawP.y, e, mode: vectorTool };
           return;
         }
         vectorCanvasClick(e);
@@ -2248,6 +2581,16 @@
     });
 
     window.addEventListener('pointermove', (e) => {
+      if (state.dieline && canvas) {
+        const cRect = canvas.getBoundingClientRect();
+        const isOver = e.clientX >= cRect.left && e.clientX <= cRect.right && e.clientY >= cRect.top && e.clientY <= cRect.bottom;
+        if (isOver) {
+          const wp = vectorWorldPoint(e, canvas);
+          lastCanvas2DMouse = { x: wp.x, y: wp.y, over: true };
+        } else {
+          lastCanvas2DMouse.over = false;
+        }
+      }
       if(vectorShapePointerMove(e,canvas))return;
       if (holeDrag) {
         const p = vectorWorldPoint(e, canvas);
@@ -2340,9 +2683,29 @@
           maxY: Math.max(boxSelect.startY, boxSelect.curY)
         };
         const items = boxSelect.selectedItems || [];
+        const mode = boxSelect.mode || 'select';
         boxSelect = null;
-        const cand = boxSelectCandidate;
         boxSelectCandidate = null;
+        if (mode === 'erase') {
+          if (items.length > 0 && state.dieline) {
+            const next = VectorCAD.eraseInBox(state.dieline, box);
+            vectorSelection = null;
+            commitVectorEdit(next);
+            vectorMessage(`${items.length} línea(s) borrada(s).`);
+          }
+          render2FDieline();
+          return;
+        }
+        if (mode === 'erase-partial') {
+          if (items.length > 0 && state.dieline) {
+            const next = VectorCAD.erasePartialInBox(state.dieline, box);
+            vectorSelection = null;
+            commitVectorEdit(next);
+            vectorMessage(`Borrado parcial aplicado sobre ${items.length} línea(s).`);
+          }
+          render2FDieline();
+          return;
+        }
         if (items.length > 0) {
           vectorSelection = { type: 'multi', box, items };
           vectorRefreshControls();
@@ -2803,14 +3166,50 @@
     return null;
   }
 
+  function get3DHitHinge(event) {
+    if (!renderer || !camera || !dielineRootGroup || !pivotMap.size) return null;
+    const rect = renderer.domElement.getBoundingClientRect();
+    const clickX = event.clientX - rect.left;
+    const clickY = event.clientY - rect.top;
+    dielineRootGroup.updateMatrixWorld(true);
+
+    const p1w = new THREE.Vector3();
+    const p2w = new THREE.Vector3();
+    let bestHinge = null;
+    let bestDistPx = 24;
+
+    for (const data of pivotMap.values()) {
+      if (!data.faceHolder || !data.p1Local || !data.p2Local) continue;
+      p1w.copy(data.p1Local).applyMatrix4(data.faceHolder.matrixWorld).project(camera);
+      p2w.copy(data.p2Local).applyMatrix4(data.faceHolder.matrixWorld).project(camera);
+      if (p1w.z > 1 && p2w.z > 1) continue;
+
+      const s1 = { x: (p1w.x * 0.5 + 0.5) * rect.width, y: (-p1w.y * 0.5 + 0.5) * rect.height };
+      const s2 = { x: (p2w.x * 0.5 + 0.5) * rect.width, y: (-p2w.y * 0.5 + 0.5) * rect.height };
+      const d = distPointToSegment({ x: clickX, y: clickY }, s1, s2);
+      if (d < bestDistPx) {
+        bestDistPx = d;
+        bestHinge = data.hinge;
+      }
+    }
+    return bestHinge;
+  }
+
   let pointerDownPos = { x: 0, y: 0 };
 
   function on3DPointerMove(e) {
+    if (state.hingeSelectionMode) {
+      const h = get3DHitHinge(e);
+      renderer.domElement.style.cursor = h ? 'pointer' : 'crosshair';
+      return;
+    }
     const face = get3DHitFace(e);
     const fid = face ? face.id : null;
     if (fid !== state.hoveredFaceId) {
       state.hoveredFaceId = fid;
-      renderer.domElement.style.cursor = fid !== null ? 'pointer' : 'grab';
+      renderer.domElement.style.cursor = state.activeFoldOrderStep
+        ? (fid !== null ? 'crosshair' : 'grab')
+        : (fid !== null ? 'pointer' : 'grab');
       updateSelectionHighlight();
       render2FDieline();
     }
@@ -2822,6 +3221,27 @@
       window.removeEventListener('pointerup', onUp);
       const dist = Math.hypot(upEvt.clientX - pointerDownPos.x, upEvt.clientY - pointerDownPos.y);
       if (dist < 5) {
+        if (state.hingeSelectionMode) {
+          const hitHinge = get3DHitHinge(upEvt);
+          if (hitHinge) {
+            if (state.selectedHinges.has(hitHinge.id)) {
+              state.selectedHinges.delete(hitHinge.id);
+            } else {
+              state.selectedHinges.add(hitHinge.id);
+            }
+            updateHingeSelectionUI();
+            updateSelectionHighlight();
+            render2FDieline();
+            return;
+          }
+        }
+        if (state.activeFoldOrderStep) {
+          const face = get3DHitFace(upEvt);
+          if (face) {
+            toggleFaceInActiveFoldStep(face.id);
+            return;
+          }
+        }
         const face = get3DHitFace(upEvt);
         if (face) {
           selectFace(face.id, upEvt.shiftKey);
@@ -2883,7 +3303,13 @@
 
   function updateSelectionHighlight() {
     for (const [fid, item] of faceMeshMap.entries()) {
-      item.cutOutline.visible = state.showCutLines3D || (state.selectingChamferFlaps && state.selectedFaceIds.includes(fid));
+      const inActiveFoldStep = Boolean(state.activeFoldOrderStep && state.customFoldOrder?.[fid] === state.activeFoldOrderStep);
+      item.cutOutline.visible = state.showCutLines3D || inActiveFoldStep || (state.selectingChamferFlaps && state.selectedFaceIds.includes(fid));
+    }
+    for (const [hingeId, data] of pivotMap.entries()) {
+      if (data.hingeHighlightMesh) {
+        data.hingeHighlightMesh.visible = Boolean(state.selectedHinges?.has(hingeId));
+      }
     }
   }
 
@@ -3061,6 +3487,9 @@
           renderProjects();
         } else if (tabKey === 'dielines') {
           renderDrawerCatalogList();
+        } else if (tabKey === 'more') {
+          renderFoldOrderUI();
+          updateHingeSelectionUI();
         }
         render2FDieline();
       });
@@ -3509,15 +3938,9 @@
       if (c2d) c2d.style.cursor = state.pickingSupportMode ? 'crosshair' : '';
     });
 
-    document.getElementById('btn-add-fold-step')?.addEventListener('click', () => {
-      state.foldOrderSteps = (state.foldOrderSteps || 0) + 1;
-      state.activeFoldOrderStep = state.foldOrderSteps;
-      resetPickModes();
-      const c2d = document.getElementById('canvas-2d');
-      if (c2d) c2d.style.cursor = 'crosshair';
-      renderFoldOrderUI();
-    });
-
+    document.getElementById('btn-start-fold-order')?.addEventListener('click', startFoldOrderFlow);
+    document.getElementById('btn-next-fold-step')?.addEventListener('click', advanceNextFoldStep);
+    document.getElementById('btn-finish-fold-order')?.addEventListener('click', finishFoldOrderFlow);
     document.getElementById('btn-reset-fold-order')?.addEventListener('click', resetFoldOrder);
     document.getElementById('btn-rotate-dieline')?.addEventListener('click', rotateWholeDieline90);
     document.getElementById('btn-b1-retranqueos')?.addEventListener('click', () => {
@@ -3742,6 +4165,7 @@
     state.selectingChamferFlaps = false;
     state.partTargetFaceId = null;
     state.hingeAngles = {};
+    state.customHingeTargetAngles = {};
     if (state.selectedHinges && typeof state.selectedHinges.clear === 'function') state.selectedHinges.clear();
     state.foldOrderSteps = 0;
     state.activeFoldOrderStep = null;
@@ -4751,6 +5175,7 @@
   // Edits are applied to a private model snapshot until explicitly saved.
   let vectorEditing=false, vectorSelection=null;
   let vectorTool='select', vectorDraft=null, vectorPointer=null, holeDrag=null, boxSelect=null, boxSelectCandidate=null;
+  let lastCanvas2DMouse = { x: 0, y: 0, over: false };
   let vectorGesture=null, rectangleAnchor=null, lastParallel=null;
   function vectorToolHint(message){
     const hint=document.getElementById('vector-tool-hint');
@@ -5023,7 +5448,9 @@
       trim:'Pulsa cerca del extremo que quieres contraer hasta la primera intersección interior.',
       chamfer:'Introduce la distancia y pulsa las dos líneas que forman la esquina.',
       fillet:'Introduce el radio y pulsa las dos líneas que forman la esquina.',
-      scale:'Elige un origen en el lienzo (opcional) y escribe el factor de multiplicación.'
+      scale:'Elige un origen en el lienzo (opcional) y escribe el factor de multiplicación.',
+      erase:'Arrastra un rectángulo para borrar todas las líneas cruzadas por él.',
+      'erase-partial':'Arrastra un rectángulo para borrar solo la parte de las líneas que queda dentro.'
     };
     for(const key of Object.keys(help)) {
       const btn = document.getElementById('vector-tool-'+key);
@@ -5251,19 +5678,20 @@
       const bx = Math.min(sx1, sx2), by = Math.min(sy1, sy2);
       const bw = Math.abs(sx2 - sx1), bh = Math.abs(sy2 - sy1);
 
+      const isEraseMode = boxSelect.mode === 'erase' || boxSelect.mode === 'erase-partial';
       ctx.save();
-      ctx.fillStyle = 'rgba(0, 192, 135, 0.14)';
+      ctx.fillStyle = isEraseMode ? 'rgba(239, 68, 68, 0.16)' : 'rgba(0, 192, 135, 0.14)';
       ctx.fillRect(bx, by, bw, bh);
-      ctx.strokeStyle = '#00c087';
+      ctx.strokeStyle = isEraseMode ? '#ef4444' : '#00c087';
       ctx.lineWidth = 1.5 * dpr;
       ctx.setLineDash([5 * dpr, 3 * dpr]);
       ctx.strokeRect(bx, by, bw, bh);
       ctx.setLineDash([]);
 
       if (boxSelect.selectedItems?.length) {
-        ctx.strokeStyle = '#00e5ff';
+        ctx.strokeStyle = isEraseMode ? '#f97316' : '#00e5ff';
         ctx.lineWidth = 2.5 * dpr;
-        ctx.shadowColor = 'rgba(0, 229, 255, 0.6)';
+        ctx.shadowColor = isEraseMode ? 'rgba(239, 68, 68, 0.6)' : 'rgba(0, 229, 255, 0.6)';
         ctx.shadowBlur = 6 * dpr;
         for (const item of boxSelect.selectedItems) {
           const s = item.s;
@@ -5525,7 +5953,9 @@
     if (typeof updateB1RetranqueosUI === 'function') updateB1RetranqueosUI(model);
   }
   function commitVectorEdit(model) {
+    const preservedFoldOrder = state.dieline?.foldOrder ? JSON.parse(JSON.stringify(state.dieline.foldOrder)) : null;
     model=VectorCAD.rebuild(model,DielineEngine);
+    if (preservedFoldOrder) model.foldOrder = preservedFoldOrder;
     recordUndoState();
     displayVectorModel(model);
     vectorMessage(model.vectorWarning||'Cambio aplicado. Exporta o guarda en la biblioteca.');
@@ -5654,7 +6084,7 @@
     if (toggleBtnEl) toggleBtnEl.onclick = () => toggle(!vectorEditing);
     const closeBtnEl = document.getElementById('vector-close');
     if (closeBtnEl) closeBtnEl.onclick = () => toggle(false);
-    for(const tool of ['select','dimension','line','rectangle','parallel','circle','handle','extend','trim','chamfer','fillet','scale']) {
+    for(const tool of ['select','dimension','line','rectangle','parallel','circle','handle','extend','trim','chamfer','fillet','scale','erase','erase-partial']) {
       const btn = document.getElementById('vector-tool-'+tool);
       if (btn) btn.onclick = () => {
         if (!vectorEditing) toggle(true);
@@ -5994,6 +6424,33 @@
         e.preventDefault();
         applyBoxMoveOrCopy();
       }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'f' || e.key === 'F')) {
+        const activeTag = document.activeElement ? document.activeElement.tagName : '';
+        if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
+        if (lastCanvas2DMouse.over && state.dieline) {
+          const hit = VectorCAD.hit(state.dieline, lastCanvas2DMouse, Infinity);
+          if (hit) {
+            e.preventDefault();
+            const res = DielineEngine.repairSingleSegmentEndpoints(
+              state.dieline.cutSegments,
+              state.dieline.foldSegments,
+              hit.kind,
+              hit.index
+            );
+            if (res.changed) {
+              const next = {
+                ...state.dieline,
+                cutSegments: res.cutSegments,
+                foldSegments: res.foldSegments
+              };
+              commitVectorEdit(next);
+              vectorMessage('Tecla F: línea ajustada hasta la intersección más cercana.');
+            } else {
+              vectorMessage('Tecla F: la línea más cercana ya está conectada o no tiene cruce alcanzable.');
+            }
+          }
+        }
+      }
       const isDeleteKey = e.key === 'Delete' || e.key === 'Del' || e.code === 'Delete' || e.key === 'Supr' || e.code === 'NumpadDecimal';
       if (vectorEditing && (isDeleteKey || e.key === 'Backspace')) {
         const activeTag = document.activeElement ? document.activeElement.tagName : '';
@@ -6105,52 +6562,77 @@
   function initUserLibraryUI(){
     const dialog=document.getElementById('add-library-dialog'),status=document.getElementById('library-model-status');
     const profile=document.getElementById('library-model-board');
+    const nameInput=document.getElementById('library-model-name');
+    const overwriteRow=document.getElementById('library-model-overwrite-row');
+    const overwriteChk=document.getElementById('library-model-overwrite');
+    const saveBtn=document.getElementById('library-model-save');
     const showProfile=()=>{
       const mm=UserLibrary.boardThicknessMm[profile.value];
       status.textContent='Espesor: '+String(mm).replace('.',',')+' mm. Se conservan los retranqueos y tolerancias del archivo.';
+    };
+    const syncOverwriteUI=()=>{
+      const existing=UserLibrary.findByName?UserLibrary.findByName(userLibraryModels,nameInput?.value||''):null;
+      if(overwriteRow?.style) overwriteRow.style.display=existing?'flex':'none';
+      if(!existing && overwriteChk) overwriteChk.checked=false;
+      if(saveBtn) saveBtn.textContent=(existing && overwriteChk?.checked)?'Sobreescribir en biblioteca':'Añadir a biblioteca';
     };
     const openAddLibraryModal=()=>{
       if(!state.dieline) {
         alert('No hay ningún troquel cargado para añadir a la biblioteca.');
         return;
       }
-      document.getElementById('library-model-name').value=(state.fileName||'Mi troquel').replace(/\.[^.]+$/,'').slice(0,100);
-      profile.value=state.boardCode||'C1';showProfile();dialog.showModal();
+      if(nameInput) nameInput.value=(state.fileName||'Mi troquel').replace(/\.[^.]+$/,'').slice(0,100);
+      profile.value=state.boardCode||'C1';
+      if(overwriteChk) overwriteChk.checked=false;
+      syncOverwriteUI();
+      showProfile();dialog.showModal();
     };
     const btnAddLib = document.getElementById('btn-add-library');
     if (btnAddLib) btnAddLib.onclick = openAddLibraryModal;
     const btnHeaderAdd = document.getElementById('btn-header-add-die');
     if (btnHeaderAdd) btnHeaderAdd.onclick = openAddLibraryModal;
     profile.onchange=showProfile;
+    if(nameInput) nameInput.oninput=syncOverwriteUI;
+    if(overwriteChk) overwriteChk.onchange=syncOverwriteUI;
     document.getElementById('library-model-cancel').onclick=()=>dialog.close();
-    document.getElementById('library-model-save').onclick=async()=>{
-      const button=document.getElementById('library-model-save');button.disabled=true;
+    saveBtn.onclick=async()=>{
+      const button=saveBtn;button.disabled=true;
       try{
         await userLibraryReady;
         finishPartEditing();
-        const name=document.getElementById('library-model-name').value;
+        const name=nameInput.value;
         const existing=UserLibrary.findByName?UserLibrary.findByName(userLibraryModels,name):null;
-        if(existing) throw new Error('Ese nombre ya existe. Usa otro nombre para guardar una copia; el modelo original se conserva.');
+        const shouldOverwrite=Boolean(existing && overwriteChk?.checked);
+        if(existing && !shouldOverwrite) {
+          syncOverwriteUI();
+          throw new Error('Ese nombre ya existe. Usa otro nombre o marca «Sobreescribir el troquel existente» para reemplazarlo.');
+        }
         const thumbnail3dDataUrl=captureCurrent3DCanvasThumbnail();
         const item=UserLibrary.create(
           name,
           profile.value,
           state.dieline,
           state.fileName,
-          undefined,
+          shouldOverwrite ? existing.num : undefined,
           {thumbnail3dDataUrl}
         );
+        const nextList = shouldOverwrite
+          ? userLibraryModels.map(model => Number(model.num) === Number(item.num) ? item : model)
+          : [item,...userLibraryModels];
         let saved;
-        if(window.__TAURI__?.core?.invoke) saved=await window.__TAURI__.core.invoke('add_library_model',{model:item});
-        else if (/^https?:$/.test(window.location.protocol)) {
-          const response = await fetch('/api/library-models', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(item)});
+        if(window.__TAURI__?.core?.invoke) {
+          const command = shouldOverwrite ? 'replace_library_model' : 'add_library_model';
+          saved = await window.__TAURI__.core.invoke(command,{model:item});
+        } else if (/^https?:$/.test(window.location.protocol)) {
+          const method = shouldOverwrite ? 'PUT' : 'POST';
+          const response = await fetch('/api/library-models', {method,headers:{'Content-Type':'application/json'},body:JSON.stringify(item)});
           if (!response.ok) throw new Error((await response.json()).error || 'No se pudo guardar el modelo en el proyecto.');
-          saved=await response.json();
+          saved = await response.json();
         } else {
-          window.localStorage.setItem(USER_LIBRARY_KEY,JSON.stringify([item,...userLibraryModels]));
-          saved={warnings:['Modelo guardado solo en este navegador. Abre la aplicación de escritorio o el servidor local para incorporarlo al proyecto.']};
+          window.localStorage.setItem(USER_LIBRARY_KEY,JSON.stringify(nextList));
+          saved = {warnings:['Modelo guardado solo en este navegador. Abre la aplicación de escritorio o el servidor local para incorporarlo al proyecto.']};
         }
-        userLibraryModels.unshift(item);
+        userLibraryModels = nextList;
         catalogPreviewCache.delete(Number(item.num));
         state.activeFefcoEntry=item;state.fileName=item.name;
         setHeaderActiveModel(item.name, false);
@@ -6765,17 +7247,27 @@
         select.value=group.role;roles[group.id]=group.role;select.onchange=()=>{roles[group.id]=select.value;};row.append(title,select);list.appendChild(row);
       }
       document.getElementById('cad-import-cancel').onclick=()=>dialog.close();
-      document.getElementById('cad-import-apply').onclick=()=>{
+      document.getElementById('cad-import-apply').onclick=async()=>{
         try{
           const svg=CadIO.toSvg(cad,roles,Number(document.getElementById('cad-unit-scale').value));
-          const model=DielineEngine.buildDielineModel(svg);
+          const parsed=DielineEngine.parseSVGDieline(svg);
+          const report=DielineEngine.inspectOpenEndpoints(parsed.cutSegmentsMm,parsed.foldSegmentsMm);
+          let shouldRepair=false;
+          if(report.totalLoose>0 && hasInteractiveRepairModal()){
+            dialog.close();
+            shouldRepair=await promptOpenEndpointsRepair(report);
+          }
+          const finalParsed=shouldRepair?applyRepairedParsedSegments(parsed):parsed;
+          const model=DielineEngine.buildDielineModelFromParsed(finalParsed);
           if(!model.faces.length)throw new Error('No se encontraron paneles cerrados. Revisa los cortes y los hendidos.');
           model.boxDimensionsMm=DielineEngine.dimensionsFromBase(model);
           state.svgText=svg;state.activeFefcoEntry=null;
           state.boardCode='C1';state.caliper=1.5;
-          applyNewDielineModel(model,filename,true,true);dialog.close();
+          applyNewDielineModel(model,filename,true,true);
+          if(shouldRepair){state.isModelModified=true;updateHeaderActiveModelUI();}
+          if(dialog.open)dialog.close();
           if(model.hinges.length<model.faces.length-1)document.getElementById('param-sync-status').textContent='DXF abierto · hay paneles sin unión: revisa los hendidos';
-        }catch(error){status.textContent=error.message;}
+        }catch(error){if(!dialog.open)dialog.showModal();status.textContent=error.message;}
       };
       dialog.showModal();
     }catch(error){alert('No se pudo abrir el DXF: '+error.message);}
@@ -7139,6 +7631,7 @@
         state.isPlaying = false;
         updatePlayButtonUI();
         state.hingeAngles[h.id] = val;
+        state.customHingeTargetAngles[h.id] = val;
         applyFoldAngles();
       });
 
@@ -7176,11 +7669,11 @@
 
     if (status) {
       if (state.hingeSelectionMode) {
-        status.innerHTML = `<span style="color:#0284c7;font-weight:600;">Modo selección activo:</span> Toca líneas rojas en el plano 2D para seleccionarlas (${count} de ${total}).`;
+        status.innerHTML = `<span style="color:#0284c7;font-weight:600;">Modo selección activo:</span> Toca líneas rojas en el plano 2D o en el visor 3D para seleccionarlas (${count} de ${total}).`;
       } else if (count > 0) {
         status.innerHTML = `<strong>${count}</strong> hendido(s) seleccionado(s) de ${total}.`;
       } else {
-        status.textContent = 'Pulsa «Seleccionar» y toca las líneas de hendido (rojas) en el plano 2D para elegirlas.';
+        status.textContent = 'Pulsa «Seleccionar» y toca las líneas de hendido (rojas) en el plano 2D o en el visor 3D para elegirlas.';
       }
     }
     if (label) {
@@ -7217,6 +7710,7 @@
         if (!state.dieline?.hinges) return;
         state.selectedHinges = new Set(state.dieline.hinges.map(h => h.id));
         updateHingeSelectionUI();
+        updateSelectionHighlight();
         render2FDieline();
       };
     }
@@ -7230,7 +7724,9 @@
         updatePlayButtonUI();
         for (const h of state.dieline.hinges) {
           state.hingeAngles[h.id] = val;
+          state.customHingeTargetAngles[h.id] = val;
         }
+        syncFoldOrderToDieline(false);
         applyFoldAngles();
         syncHingeSlidersFromAngles();
         const selSlider = document.getElementById('selected-hinges-slider');
@@ -7244,8 +7740,13 @@
     if (btnSelectTool) {
       btnSelectTool.onclick = () => {
         state.hingeSelectionMode = !state.hingeSelectionMode;
+        if (state.hingeSelectionMode && state.activeFoldOrderStep) {
+          state.activeFoldOrderStep = null;
+          renderFoldOrderUI();
+        }
         btnSelectTool.classList.toggle('active', state.hingeSelectionMode);
         updateHingeSelectionUI();
+        updateSelectionHighlight();
       };
     }
 
@@ -7254,6 +7755,7 @@
       btnClear.onclick = () => {
         state.selectedHinges.clear();
         updateHingeSelectionUI();
+        updateSelectionHighlight();
         render2FDieline();
       };
     }
@@ -7267,7 +7769,9 @@
         updatePlayButtonUI();
         for (const hId of state.selectedHinges) {
           state.hingeAngles[hId] = val;
+          state.customHingeTargetAngles[hId] = val;
         }
+        syncFoldOrderToDieline(false);
         applyFoldAngles();
         syncHingeSlidersFromAngles();
       });
