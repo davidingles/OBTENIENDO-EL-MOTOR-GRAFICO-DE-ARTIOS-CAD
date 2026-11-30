@@ -39,7 +39,20 @@
       const d=distance(p,mid);
       if(d<midBest){midBest=d;best=d;result=mid;snapType='midpoint';}
     }
-    // 3. Edge perpendicular projection
+    // 3. Guide intersections (when both H and V guides exist)
+    const guides=Array.isArray(model.guides)?model.guides:[];
+    if(!snapType&&guides.length>=2){
+      const hGuides=guides.filter(g=>g.orientation==='h');
+      const vGuides=guides.filter(g=>g.orientation==='v');
+      for(const hg of hGuides){
+        for(const vg of vGuides){
+          const q={x:vg.pos,y:hg.pos};
+          const d=distance(p,q);
+          if(d<best){best=d;result=q;snapType='endpoint';}
+        }
+      }
+    }
+    // 4. Edge perpendicular projection
     if(!snapType){
       for(const s of all){
         const dx=s.x2-s.x1,dy=s.y2-s.y1,lenSq=dx*dx+dy*dy;
@@ -51,7 +64,71 @@
         }
       }
     }
+    // 5. Guide lines
+    if(!snapType&&guides.length){
+      for(const g of guides){
+        if(g.orientation==='h'){
+          const d=Math.abs(p.y-g.pos);
+          if(d<best){best=d;result={x:p.x,y:g.pos};snapType='edge';}
+        }else if(g.orientation==='v'){
+          const d=Math.abs(p.x-g.pos);
+          if(d<best){best=d;result={x:g.pos,y:p.y};snapType='edge';}
+        }
+      }
+    }
     return snapType ? {...result,snapped:true,snapType} : {...p,snapped:false};
+  }
+
+  function rectangle(model,p1,p2,kind='cut'){
+    const minX=Math.min(p1.x,p2.x),maxX=Math.max(p1.x,p2.x);
+    const minY=Math.min(p1.y,p2.y),maxY=Math.max(p1.y,p2.y);
+    if(maxX-minX<0.1||maxY-minY<0.1)throw Error('El rectángulo debe medir al menos 0,1 mm de ancho y alto.');
+    const m=normalize(model);
+    const group='rect-'+Date.now()+'-'+Math.random().toString(36).slice(2);
+    const extra={type:kind==='fold'?'FOLD':'CUT',vectorGroup:group,vectorCreated:true};
+    const pts=[
+      {x:minX,y:minY},
+      {x:maxX,y:minY},
+      {x:maxX,y:maxY},
+      {x:minX,y:maxY}
+    ];
+    for(let i=0;i<4;i++){
+      list(m,kind).push(line(pts[i],pts[(i+1)%4],extra));
+    }
+    return m;
+  }
+
+  function addGuide(model,orientation,pos){
+    const orient=orientation==='v'?'v':'h';
+    const val=Number(pos);
+    if(!Number.isFinite(val))throw Error('Posición de guía no válida.');
+    const m=normalize(model);
+    if(!Array.isArray(m.guides))m.guides=[];
+    const id='guide-'+Date.now()+'-'+Math.random().toString(36).slice(2);
+    m.guides.push({id,orientation:orient,pos:+val.toFixed(3)});
+    return m;
+  }
+
+  function hitGuide(model,p,tolerance){
+    const guides=Array.isArray(model?.guides)?model.guides:[];
+    let best=tolerance,found=null;
+    for(const g of guides){
+      const d=g.orientation==='h'?Math.abs(p.y-g.pos):Math.abs(p.x-g.pos);
+      if(d<best){best=d;found={type:'guide',id:g.id,guide:g};}
+    }
+    return found;
+  }
+
+  function deleteGuide(model,id){
+    const m=normalize(model);
+    m.guides=(Array.isArray(m.guides)?m.guides:[]).filter(g=>g.id!==id);
+    return m;
+  }
+
+  function clearGuides(model){
+    const m=normalize(model);
+    m.guides=[];
+    return m;
   }
 
   function handle(model,center,width,height,radius,kind='cut'){
@@ -433,7 +510,21 @@
 
   function rebuild(model,engine){
     const m=normalize(model),all=[...m.cutSegments,...m.foldSegments];
-    if(!all.length)throw Error('El plano debe conservar al menos un trazo.');
+    if(Array.isArray(model.guides))m.guides=clone(model.guides);
+    if(model.isNewBlankFile)m.isNewBlankFile=true;
+    if(model.viewportBounds)m.viewportBounds=clone(model.viewportBounds);
+    if(!all.length){
+      if(m.isNewBlankFile){
+        m.bounds=m.viewportBounds?clone(m.viewportBounds):{minX:-250,maxX:250,minY:-200,maxY:200,width:500,height:400};
+        m.blankWidthMm=m.bounds.width;m.blankHeightMm=m.bounds.height;
+        m.bleedSegments=[];m.bleedSegmentsMm=[];
+        m.totalCutLengthMm=0;m.totalFoldLengthMm=0;
+        m.faces=[];m.hinges=[];m.rootFaceId=null;m.totalAreaMm2=0;
+        m.vector3DStale=true;m.vectorWarning='';
+        return m;
+      }
+      throw Error('El plano debe conservar al menos un trazo.');
+    }
     if(all.length>15000)throw Error('El plano supera el límite de 15000 segmentos editables.');
     const xs=all.flatMap(s=>[s.x1,s.x2]),ys=all.flatMap(s=>[s.y1,s.y2]);
     if(![...xs,...ys].every(Number.isFinite))throw Error('Hay coordenadas no válidas.');
@@ -493,5 +584,5 @@
     }
     return engine.enforceFlapLengthLimit(m);
   }
-  return {normalize,hit,snap,classify,erase,addLine,circle,handle,collide,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
+  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,deleteGuide,clearGuides,collide,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
 });

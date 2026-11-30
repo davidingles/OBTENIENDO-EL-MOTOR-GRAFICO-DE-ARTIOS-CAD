@@ -272,9 +272,12 @@ test('el botón redondo verde Reset está abajo a la izquierda del canvas y rein
   assert.ok(api.state.dieline, 'Debe haber un troquel cargado antes de pulsar Reset');
 
   api.resetAppToInitialState();
-  assert.equal(api.state.dieline, null, 'Tras Reset el canvas debe volver a estar vacío');
+  assert.equal(api.state.dieline?.isNewBlankFile, true, 'Tras Reset el canvas debe iniciar archivo-nuevo listo para dibujar');
+  assert.equal(api.state.dieline.cutSegments.length, 0);
+  assert.equal(api.state.dieline.foldSegments.length, 0);
   assert.equal(api.state.baseDieline, null);
-  assert.equal(api.state.fileName, '');
+  assert.equal(api.state.fileName, 'archivo-nuevo');
+  assert.equal(el('header-active-model-name').textContent, 'archivo-nuevo');
   assert.equal(el('param-sync-status').textContent, 'Sin troquel cargado');
   assert.equal(el('new-b1-dialog').open, false, 'Las modales abiertas deben cerrarse al pulsar Reset');
 });

@@ -1,0 +1,98 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const VectorCAD = require('../vector-cad.js');
+const DielineEngine = require('../dieline-engine.js');
+
+const root = path.resolve(__dirname, '..');
+const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const css = fs.readFileSync(path.join(root, 'styles.css'), 'utf8');
+
+function blankModel() {
+  const b = { minX: -250, maxX: 250, minY: -200, maxY: 200, width: 500, height: 400 };
+  return {
+    isNewBlankFile: true,
+    cutSegments: [],
+    cutSegmentsMm: [],
+    foldSegments: [],
+    foldSegmentsMm: [],
+    guides: [],
+    faces: [],
+    hinges: [],
+    bounds: { ...b },
+    viewportBounds: { ...b }
+  };
+}
+
+test('HTML incluye herramientas Rectángulo y Guía, modal horizontal inferior y diálogo de cambios sin guardar', () => {
+  assert.match(html, /id="vector-tool-rect"[^>]*>.*Rectángulo/);
+  assert.match(html, /id="vector-tool-guide"[^>]*>.*Guía/);
+  assert.match(html, /id="vector-modal-rect-fields"/);
+  assert.match(html, /id="vector-modal-guide-fields"/);
+  assert.match(html, /id="unsaved-changes-dialog"/);
+
+  // El modal debe estar dentro de canvas-2d-stage (parte inferior del canvas)
+  const stageIdx = html.indexOf('class="canvas-2d-stage"');
+  const modalIdx = html.indexOf('id="vector-tool-modal"');
+  assert.ok(stageIdx > 0 && modalIdx > stageIdx, 'vector-tool-modal debe ubicarse dentro de canvas-2d-stage');
+
+  // Los campos de círculo, asa y rectángulo deben venir vacíos por defecto para permitir dibujo manual
+  assert.doesNotMatch(html, /id="vector-circle-radius"[^>]*value="/);
+  assert.doesNotMatch(html, /id="vector-handle-width"[^>]*value="/);
+  assert.doesNotMatch(html, /id="vector-rect-width"[^>]*value="/);
+
+  // CSS posiciona el modal abajo y en horizontal (flex-direction: row)
+  assert.match(css, /\.canvas-2d-stage\s+\.vector-tool-modal\s*\{[\s\S]*bottom:\s*14px;[\s\S]*flex-direction:\s*row;/);
+});
+
+test('VectorCAD.rectangle crea un rectángulo cerrado de 4 segmentos y genera una cara válida al reconstruir', () => {
+  const m0 = blankModel();
+  const m1 = VectorCAD.rectangle(m0, { x: 10, y: 20 }, { x: 110, y: 80 }, 'cut');
+  assert.equal(m1.cutSegments.length, 4);
+  const rebuilt = VectorCAD.rebuild(m1, DielineEngine);
+  assert.equal(rebuilt.faces.length, 1);
+  assert.ok(Math.abs(rebuilt.bounds.width - 100) < 0.01);
+  assert.ok(Math.abs(rebuilt.bounds.height - 60) < 0.01);
+  assert.equal(rebuilt.isNewBlankFile, true);
+  assert.deepEqual(rebuilt.viewportBounds, m0.viewportBounds);
+});
+
+test('VectorCAD guías infinitas: añadir, detectar, imantar a guías e intersecciones y borrar', () => {
+  let m = blankModel();
+  m = VectorCAD.addGuide(m, 'h', 50);
+  m = VectorCAD.addGuide(m, 'v', 120);
+  assert.equal(m.guides.length, 2);
+
+  // Imán a intersección de guías (120, 50)
+  const snapInter = VectorCAD.snap(m, { x: 121.5, y: 48.8 }, 5);
+  assert.equal(snapInter.snapped, true);
+  assert.equal(snapInter.snapType, 'endpoint');
+  assert.equal(snapInter.x, 120);
+  assert.equal(snapInter.y, 50);
+
+  // Imán a línea guía horizontal sola
+  const snapH = VectorCAD.snap(m, { x: 10, y: 52 }, 5);
+  assert.equal(snapH.snapped, true);
+  assert.equal(snapH.y, 50);
+
+  // Hit test y borrado individual
+  const hit = VectorCAD.hitGuide(m, { x: 0, y: 51 }, 5);
+  assert.ok(hit && hit.type === 'guide' && hit.guide.orientation === 'h');
+  m = VectorCAD.deleteGuide(m, hit.id);
+  assert.equal(m.guides.length, 1);
+  assert.equal(m.guides[0].orientation, 'v');
+
+  // Limpiar todas las guías
+  m = VectorCAD.clearGuides(m);
+  assert.equal(m.guides.length, 0);
+});
+
+test('VectorCAD.rebuild permite vaciar todos los trazos en archivo-nuevo sin error', () => {
+  const m0 = blankModel();
+  const rebuilt = VectorCAD.rebuild(m0, DielineEngine);
+  assert.equal(rebuilt.cutSegments.length, 0);
+  assert.equal(rebuilt.isNewBlankFile, true);
+  assert.deepEqual(rebuilt.bounds, m0.viewportBounds);
+});
