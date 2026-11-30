@@ -771,8 +771,11 @@
             <button id="vector-tool-circle" type="button" title="Dibujar círculo a mano (centro y borde) o por radio/diámetro exacto">◯ Círculo</button>
             <button id="vector-tool-handle" type="button" title="Dibujar asa a mano (2 clics) o por medidas exactas">⬭ Asa</button>
             <button id="vector-tool-fill" type="button" title="Rellenar de color el interior de cualquier figura cerrada (Alt+clic quita el relleno)">🪣 Fill</button>
+            <button id="vector-tool-stroke" type="button" title="Dar color personalizado a cualquier trazo o grupo (Alt+clic restaura el color original)">✎ Trazo</button>
             <button id="vector-tool-guide" type="button" title="Línea guía infinita horizontal, vertical o con ángulo (Espacio: alterna Horizontal/Vertical)">┼ Guía</button>
             <button id="vector-tool-parallel" type="button" title="Paralelo del mismo tipo (línea, círculo o guía): 1er clic referencia, 2º clic o teclear distancia (Ctrl+Shift+S: repetir)">∥ Paralelo</button>
+            <button id="vector-tool-mirror" type="button" title="Espejo / Array simétrico: haz clic en la línea o guía que servirá de eje">⇆ Espejo</button>
+            <button id="vector-tool-group" type="button" title="Agrupar selección (Ctrl+G) o desagrupar (Ctrl+Shift+G)">⊞ Grupo</button>
             <button id="vector-tool-smart-trim" type="button" title="Trim inteligente: extiende o contrae ambos extremos libres del vector más cercano hasta colisionar (Atajo: T sobre el canvas)">⇥ Trim</button>
             <button id="vector-tool-cut-span" type="button" title="Borrar vector más cercano o solo el tramo entre cruces más próximo al cursor (Atajo: X sobre el canvas)">✕ X</button>
             <button id="vector-tool-extend" type="button" title="Extender un extremo de una línea hasta el siguiente trazo">↗ Extender</button>
@@ -991,6 +994,48 @@
               <button id="vector-btn-fill-clear" type="button" class="btn-danger-outline">Borrar rellenos</button>
             </div>
             <p class="vector-modal-hint">Haz clic dentro de cualquier figura cerrada para rellenarla. <strong>Alt+clic</strong> quita el relleno de esa zona.</p>
+          </div>
+
+          <!-- Campos de Trazo (Color de trazos) -->
+          <div id="vector-modal-stroke-fields" class="vector-modal-fields" hidden>
+            <label>Color trazo
+              <input id="vector-stroke-color" type="color" value="#facc15" class="vector-fill-color-input">
+            </label>
+            <div class="vector-fill-swatches" role="group" aria-label="Colores rápidos de trazo">
+              <button type="button" class="vector-fill-swatch vector-stroke-swatch active" data-stroke-color="#facc15" style="background:#facc15" title="Amarillo"></button>
+              <button type="button" class="vector-fill-swatch vector-stroke-swatch" data-stroke-color="#22c55e" style="background:#22c55e" title="Verde"></button>
+              <button type="button" class="vector-fill-swatch vector-stroke-swatch" data-stroke-color="#f97316" style="background:#f97316" title="Naranja"></button>
+              <button type="button" class="vector-fill-swatch vector-stroke-swatch" data-stroke-color="#ef4444" style="background:#ef4444" title="Rojo"></button>
+              <button type="button" class="vector-fill-swatch vector-stroke-swatch" data-stroke-color="#a855f7" style="background:#a855f7" title="Morado"></button>
+              <button type="button" class="vector-fill-swatch vector-stroke-swatch" data-stroke-color="#ffffff" style="background:#ffffff" title="Blanco"></button>
+              <button type="button" class="vector-fill-swatch vector-stroke-swatch" data-stroke-color="#009ee3" style="background:#009ee3" title="Azul corte"></button>
+              <button type="button" class="vector-fill-swatch vector-stroke-swatch" data-stroke-color="#e5007d" style="background:#e5007d" title="Magenta hendido"></button>
+            </div>
+            <div class="vector-modal-actions">
+              <button id="vector-btn-stroke-reset" type="button" class="btn-danger-outline">Restaurar trazos</button>
+            </div>
+            <p class="vector-modal-hint">Haz clic sobre cualquier trazo o grupo para cambiarle el color. <strong>Alt+clic</strong> restaura su color original.</p>
+          </div>
+
+          <!-- Campos de Espejo / Array -->
+          <div id="vector-modal-mirror-fields" class="vector-modal-fields" hidden>
+            <label class="vector-checkbox-label">
+              <input id="vector-mirror-copy" type="checkbox" checked>
+              <span>Crear copia</span>
+            </label>
+            <label>Copias (Array)
+              <input id="vector-mirror-count" type="number" min="1" max="50" step="1" value="1">
+            </label>
+            <p class="vector-modal-hint">Selecciona los vectores (o usa todo el dibujo) y haz clic en la línea o guía que servirá de eje de espejo.</p>
+          </div>
+
+          <!-- Campos de Grupo -->
+          <div id="vector-modal-group-fields" class="vector-modal-fields" hidden>
+            <div class="vector-modal-actions">
+              <button id="vector-btn-group" type="button" class="btn-primary-blue">Agrupar (Ctrl+G)</button>
+              <button id="vector-btn-ungroup" type="button" class="btn-outline">Desagrupar (Ctrl+Shift+G)</button>
+            </div>
+            <p class="vector-modal-hint">Selecciona varios trazos (arrastrando o Shift+clic) y pulsa <strong>Ctrl+G</strong> para agruparlos o <strong>Ctrl+Shift+G</strong> para desagrupar.</p>
           </div>
 
           <!-- Campos de Mover (atajo G sobre el canvas) -->

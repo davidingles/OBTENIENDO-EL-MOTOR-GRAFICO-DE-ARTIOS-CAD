@@ -51,6 +51,13 @@ test('HTML incluye herramientas Rectángulo y Guía, modal horizontal inferior y
   assert.match(html, /id="vector-parallel-dist"/);
   assert.match(html, /id="vector-parallel-repeat"[\s\S]*?Repetir distancia/);
   assert.match(html, /id="vector-modal-esc"[^>]*>Esc</);
+  assert.match(html, /id="vector-tool-stroke"[^>]*>.*Trazo/);
+  assert.match(html, /id="vector-tool-mirror"[^>]*>.*Espejo/);
+  assert.match(html, /id="vector-tool-group"[^>]*>.*Grupo/);
+  assert.match(html, /id="vector-modal-stroke-fields"/);
+  assert.match(html, /id="vector-modal-mirror-fields"/);
+  assert.match(html, /id="vector-modal-group-fields"/);
+  assert.match(css, /#vector-controls\.vector-dock-bar\s+\.vector-tools\s*\{[\s\S]*grid-template-columns:\s*repeat\(12,\s*auto\);/);
   assert.match(html, /id="btn-vicente-mode"[^>]*>Modo ZEN</);
   assert.match(css, /\.btn-canvas-vicente\s*\{[\s\S]*bottom:\s*18px;[\s\S]*right:\s*18px;/);
   assert.match(css, /body\.vicente-focus-mode\s+#drawer-panel,\s*body\.vicente-focus-mode\s+\.right-floating-container\s*\{[\s\S]*display:\s*none\s*!important;/);
@@ -292,4 +299,34 @@ test('VectorCAD selectConnectedChain selecciona todos los vectores unidos al pri
   const chain = VectorCAD.selectConnectedChain(m, { kind: 'cut', index: 0 });
   assert.equal(chain.items.length, 3);
   assert.ok(chain.box && chain.box.minX === 0 && chain.box.maxX === 100 && chain.box.maxY === 80);
+});
+
+test('VectorCAD Espejo/Array, Grupo/Desagrupar y Trazo color funcionan correctamente', () => {
+  let m = blankModel();
+  m = VectorCAD.addLine(m, { x: 10, y: 0 }, { x: 30, y: 20 }, 'cut');
+  m = VectorCAD.addLine(m, { x: 30, y: 20 }, { x: 10, y: 40 }, 'cut');
+  m = VectorCAD.addGuide(m, 'v', 50);
+
+  // 1. Agrupar y colorear todo el grupo con Trazo
+  const grp = VectorCAD.groupSegments(m, [{ kind: 'cut', index: 0 }, { kind: 'cut', index: 1 }]);
+  m = grp.model;
+  assert.ok(m.cutSegments[0].vectorGroup && m.cutSegments[0].vectorGroup === m.cutSegments[1].vectorGroup);
+  m = VectorCAD.setStrokeColor(m, { kind: 'cut', index: 0 }, '#facc15');
+  assert.equal(m.cutSegments[0].strokeColor, '#facc15');
+  assert.equal(m.cutSegments[1].strokeColor, '#facc15');
+
+  // 2. Espejo con copia única respecto a la guía vertical x=50 (10 -> 90, 30 -> 70)
+  const axis = VectorCAD.findNearestReference(m, { x: 50, y: 100 });
+  const mirrored = VectorCAD.mirrorSegments(m, null, axis, { isCopy: true, copies: 1 });
+  assert.equal(mirrored.cutSegments.length, 4);
+  assert.ok(Math.abs(mirrored.cutSegments[2].x1 - 90) < 0.01 && Math.abs(mirrored.cutSegments[2].x2 - 70) < 0.01);
+
+  // 3. Array en espejo con 3 copias -> 2 originales + 3*2 copias = 8 segmentos
+  const arrayMirrored = VectorCAD.mirrorSegments(m, null, axis, { isCopy: true, copies: 3 });
+  assert.equal(arrayMirrored.cutSegments.length, 8);
+
+  // 4. Desagrupar quita vectorGroup
+  const ungrp = VectorCAD.ungroupSegments(m, [{ kind: 'cut', index: 0 }]);
+  assert.equal(ungrp.model.cutSegments[0].vectorGroup, undefined);
+  assert.equal(ungrp.model.cutSegments[1].vectorGroup, undefined);
 });

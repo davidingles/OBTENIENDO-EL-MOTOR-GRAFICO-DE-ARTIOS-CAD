@@ -3240,7 +3240,7 @@
     // Individual cut colors are retained for export and library saves.
     ctx.lineWidth = dpr; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     for (const [index, seg] of model.cutSegments.entries()) {
-      ctx.strokeStyle = vectorEditing && vectorSelection?.type === 'line' && vectorSelection.kind !== 'fold' && vectorSelection.index === index ? '#00567e' : '#009ee3';
+      ctx.strokeStyle = vectorEditing && vectorSelection?.type === 'line' && vectorSelection.kind !== 'fold' && vectorSelection.index === index ? '#00567e' : (seg.strokeColor || '#009ee3');
       ctx.beginPath(); ctx.moveTo(tf.toScreenX(seg.x1), tf.toScreenY(seg.y1)); ctx.lineTo(tf.toScreenX(seg.x2), tf.toScreenY(seg.y2)); ctx.stroke();
     }
     if (vectorEditing && vectorSelection?.type === 'hole') {
@@ -3266,7 +3266,7 @@
       }
 
       ctx.lineWidth = isSelectedHinge ? 2 * dpr : dpr;
-      ctx.strokeStyle = isSelectedHinge ? '#d97706' : (vectorEditing&&vectorSelection?.type==='line'&&vectorSelection.kind==='fold'&&vectorSelection.index===index?'#99002e':'#e5007d');
+      ctx.strokeStyle = isSelectedHinge ? '#d97706' : (vectorEditing&&vectorSelection?.type==='line'&&vectorSelection.kind==='fold'&&vectorSelection.index===index?'#99002e':(seg.strokeColor || '#e5007d'));
       ctx.beginPath();ctx.moveTo(tf.toScreenX(seg.x1),tf.toScreenY(seg.y1));ctx.lineTo(tf.toScreenX(seg.x2),tf.toScreenY(seg.y2));ctx.stroke();
     }
 
@@ -5762,12 +5762,15 @@
       ['vector-scale-factor', '1'],
       ['vector-value', '5'],
       ['vector-corner-value', '5'],
+      ['vector-mirror-count', '1'],
       ['vector-kind', 'cut']
     ];
     for (const [id, val] of defaults) {
       const el = document.getElementById(id);
       if (el) el.value = val;
     }
+    const mirrorCopyChk = document.getElementById('vector-mirror-copy');
+    if (mirrorCopyChk) mirrorCopyChk.checked = true;
     const boxCopy = document.getElementById('vector-box-is-copy');
     if (boxCopy) boxCopy.checked = false;
     guideOrientation = 'h';
@@ -5852,6 +5855,9 @@
     const lineFields = document.getElementById('vector-modal-line-fields');
     const penFields = document.getElementById('vector-modal-pen-fields');
     const fillFields = document.getElementById('vector-modal-fill-fields');
+    const strokeFields = document.getElementById('vector-modal-stroke-fields');
+    const mirrorFields = document.getElementById('vector-modal-mirror-fields');
+    const groupFields = document.getElementById('vector-modal-group-fields');
     const rectFields = document.getElementById('vector-modal-rect-fields');
     const circleFields = document.getElementById('vector-modal-circle-fields');
     const handleFields = document.getElementById('vector-modal-handle-fields');
@@ -5871,6 +5877,9 @@
         lineFields.hidden = true;
         if (penFields) penFields.hidden = true;
         if (fillFields) fillFields.hidden = true;
+        if (strokeFields) strokeFields.hidden = true;
+        if (mirrorFields) mirrorFields.hidden = true;
+        if (groupFields) groupFields.hidden = true;
         if (rectFields) rectFields.hidden = true;
         circleFields.hidden = true;
         handleFields.hidden = true;
@@ -5897,6 +5906,18 @@
         modal.hidden = false;
         modalTitle.textContent = 'Fill · Relleno';
         if (fillFields) fillFields.hidden = false;
+      } else if (vectorTool === 'stroke') {
+        modal.hidden = false;
+        modalTitle.textContent = 'Trazo · Color';
+        if (strokeFields) strokeFields.hidden = false;
+      } else if (vectorTool === 'mirror') {
+        modal.hidden = false;
+        modalTitle.textContent = 'Espejo / Array';
+        if (mirrorFields) mirrorFields.hidden = false;
+      } else if (vectorTool === 'group') {
+        modal.hidden = false;
+        modalTitle.textContent = 'Grupo (Ctrl+G)';
+        if (groupFields) groupFields.hidden = false;
       } else if (vectorTool === 'rect') {
         modal.hidden = false;
         modalTitle.textContent = 'Rectángulo';
@@ -6044,6 +6065,9 @@
       line:'Pulsa el inicio y después el final de la línea (o indica longitud fija). Mayús: ortogonal.',
       pen:'Pluma Bézier: clic para vértice, clic y arrastrar para sacar manejadores de curva. Arrastra cualquier manejador visible para ajustarlo.',
       fill:'Haz clic dentro de cualquier figura cerrada para rellenarla de color. Alt+clic quita el relleno.',
+      stroke:'Haz clic sobre cualquier trazo o grupo para cambiarle el color. Alt+clic restaura su color original.',
+      mirror:'Espejo / Array: haz clic en la línea o guía que servirá de eje de simetría.',
+      group:'Grupo: selecciona varios trazos y pulsa Ctrl+G para agrupar o Ctrl+Shift+G para desagrupar.',
       rect:'Pulsa dos esquinas para dibujar un rectángulo a mano, o indica ancho y alto exactos. Mayús: cuadrado.',
       circle:'Pulsa el centro y el borde para dibujar un círculo a mano, o indica un radio/diámetro exacto.',
       handle:'Pulsa dos esquinas para dibujar un asa a mano, o indica ancho y alto exactos.',
@@ -6304,6 +6328,70 @@
           return;
         }
         applyActiveMove(p, null, Boolean(e.shiftKey));
+        return;
+      }
+      if (vectorTool === 'stroke') {
+        const ref = hit || (() => {
+          const nr = VectorCAD.findNearestReference(state.dieline, raw);
+          return nr && nr.type !== 'guide' ? nr : null;
+        })();
+        if (!ref) {
+          vectorMessage('Haz clic sobre un trazo para cambiarle el color.');
+          return;
+        }
+        const color = e.altKey ? null : (document.getElementById('vector-stroke-color')?.value || '#facc15');
+        const next = VectorCAD.setStrokeColor(state.dieline, ref, color);
+        commitVectorEdit(next);
+        vectorMessage(color ? `Color de trazo aplicado (${color}).` : 'Color de trazo restaurado.');
+        return;
+      }
+      if (vectorTool === 'mirror') {
+        const axisRef = VectorCAD.findNearestReference(state.dieline, raw);
+        if (!axisRef || (axisRef.type !== 'segment' && axisRef.type !== 'guide')) {
+          vectorMessage('Haz clic sobre una línea o guía para usarla como eje de espejo.');
+          return;
+        }
+        const isCopy = document.getElementById('vector-mirror-copy')?.checked !== false;
+        const copies = Math.max(1, Math.min(50, Math.round(Number(document.getElementById('vector-mirror-count')?.value) || 1)));
+        let selItems = null;
+        if (vectorSelection?.type === 'multi' && vectorSelection.items?.length) {
+          selItems = vectorSelection.items;
+        } else if (vectorSelection?.type === 'line') {
+          const segs = VectorCAD.getReferenceSegments(state.dieline, vectorSelection);
+          if (segs.length > 1) {
+            const grp = segs[0]?.vectorGroup;
+            selItems = [];
+            for (const k of ['cut', 'fold']) {
+              (k === 'fold' ? state.dieline.foldSegments : state.dieline.cutSegments).forEach((s, idx) => {
+                if (s.vectorGroup === grp) selItems.push({ s, kind: k, index: idx });
+              });
+            }
+          } else {
+            selItems = [{ kind: vectorSelection.kind || 'cut', index: vectorSelection.index }];
+          }
+        }
+        const next = VectorCAD.mirrorSegments(state.dieline, selItems, axisRef, { isCopy, copies });
+        vectorSelection = null;
+        commitVectorEdit(next);
+        vectorMessage(copies > 1
+          ? `Array en espejo creado (${copies} copias).`
+          : (isCopy ? 'Copia en espejo creada.' : 'Espejo aplicado sobre la selección.'));
+        return;
+      }
+      if (vectorTool === 'group') {
+        if (hit) {
+          if (e.shiftKey) {
+            const chain = VectorCAD.selectConnectedChain(state.dieline, hit);
+            if (chain.items.length) {
+              vectorSelection = { type: 'multi', box: chain.box, items: chain.items };
+              vectorRefreshControls();
+              vectorMessage(`${chain.items.length} trazos seleccionados. Pulsa Ctrl+G para agrupar.`);
+              return;
+            }
+          }
+          vectorSelection = hit;
+          vectorRefreshControls();
+        }
         return;
       }
       if (vectorTool === 'fill') {
@@ -6887,6 +6975,46 @@
       return;
     }
 
+    // 1f. Mirror axis preview & Stroke hover highlight
+    if (vectorTool === 'mirror') {
+      const axisRef = VectorCAD.findNearestReference(state.dieline, vectorPointer);
+      if (axisRef && (axisRef.type === 'segment' || axisRef.type === 'guide')) {
+        const diag = Math.hypot(ctx.canvas.width, ctx.canvas.height) + 200;
+        const sx0 = tf.toScreenX(axisRef.p0.x), sy0 = tf.toScreenY(axisRef.p0.y);
+        ctx.save();
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 2 * dpr;
+        ctx.setLineDash([8 * dpr, 5 * dpr]);
+        ctx.beginPath();
+        ctx.moveTo(sx0 - axisRef.v.x * diag, sy0 - axisRef.v.y * diag);
+        ctx.lineTo(sx0 + axisRef.v.x * diag, sy0 + axisRef.v.y * diag);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#facc15';
+        ctx.font = 11.5 * dpr + 'px sans-serif';
+        ctx.fillText('Eje espejo', tf.toScreenX(vectorPointer.x) + 10 * dpr, tf.toScreenY(vectorPointer.y) - 8 * dpr);
+        ctx.restore();
+      }
+      return;
+    }
+    if (vectorTool === 'stroke') {
+      const ref = VectorCAD.findNearestReference(state.dieline, vectorPointer);
+      if (ref && ref.type !== 'guide') {
+        const segs = VectorCAD.getReferenceSegments(state.dieline, ref);
+        ctx.save();
+        ctx.strokeStyle = document.getElementById('vector-stroke-color')?.value || '#facc15';
+        ctx.lineWidth = 3 * dpr;
+        ctx.beginPath();
+        for (const s of segs) {
+          ctx.moveTo(tf.toScreenX(s.x1), tf.toScreenY(s.y1));
+          ctx.lineTo(tf.toScreenX(s.x2), tf.toScreenY(s.y2));
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+      return;
+    }
+
     // 2. Magnetic Snap Marker
     if (vectorPointer.snapped) {
       const sx = tf.toScreenX(vectorPointer.x), sy = tf.toScreenY(vectorPointer.y);
@@ -7380,13 +7508,80 @@
     if (toggleBtnEl) toggleBtnEl.onclick = () => toggle(!vectorEditing);
     const closeBtnEl = document.getElementById('vector-close');
     if (closeBtnEl) closeBtnEl.onclick = () => toggle(false);
-    for(const tool of ['select','move','dimension','line','pen','rect','circle','handle','fill','guide','parallel','smart-trim','cut-span','extend','trim','chamfer','fillet','scale','erase','erase-partial']) {
+    for(const tool of ['select','move','dimension','line','pen','rect','circle','handle','fill','stroke','guide','parallel','mirror','group','smart-trim','cut-span','extend','trim','chamfer','fillet','scale','erase','erase-partial']) {
       const btn = document.getElementById('vector-tool-'+tool);
       if (btn) btn.onclick = () => {
         if (!vectorEditing) toggle(true);
         setVectorTool(tool);
       };
     }
+
+    // Herramienta Trazo (color personalizado de trazos)
+    const strokeColorInp = document.getElementById('vector-stroke-color');
+    const syncStrokeSwatchActive = (hex) => {
+      if (typeof document.querySelectorAll !== 'function') return;
+      document.querySelectorAll('.vector-stroke-swatch').forEach(sw => {
+        sw.classList.toggle('active', String(sw.dataset.strokeColor || '').toLowerCase() === String(hex || '').toLowerCase());
+      });
+    };
+    if (strokeColorInp) {
+      strokeColorInp.oninput = () => {
+        syncStrokeSwatchActive(strokeColorInp.value);
+        render2FDieline();
+      };
+    }
+    if (typeof document.querySelectorAll === 'function') {
+      document.querySelectorAll('.vector-stroke-swatch').forEach(sw => {
+        sw.onclick = () => {
+          const col = sw.dataset.strokeColor;
+          if (strokeColorInp && col) strokeColorInp.value = col;
+          syncStrokeSwatchActive(col);
+          render2FDieline();
+        };
+      });
+    }
+    const btnStrokeReset = document.getElementById('vector-btn-stroke-reset');
+    if (btnStrokeReset) {
+      btnStrokeReset.onclick = () => {
+        if (!state.dieline) return;
+        const next = VectorCAD.clearStrokeColors(state.dieline);
+        commitVectorEdit(next);
+        vectorMessage('Colores de trazo restaurados al original.');
+      };
+    }
+
+    // Herramienta Grupo (Ctrl+G agrupar, Ctrl+Shift+G desagrupar)
+    const getSelectedItemsForGroup = () => {
+      if (vectorSelection?.type === 'multi' && vectorSelection.items?.length) return vectorSelection.items;
+      if (vectorSelection?.type === 'line') return [{ kind: vectorSelection.kind || 'cut', index: vectorSelection.index }];
+      return [];
+    };
+    const applyGroupSelection = () => {
+      if (!state.dieline) return;
+      const items = getSelectedItemsForGroup();
+      try {
+        const res = VectorCAD.groupSegments(state.dieline, items);
+        commitVectorEdit(res.model);
+        vectorMessage(`${items.length} trazos agrupados (Ctrl+G).`);
+      } catch (err) {
+        vectorMessage(err.message || String(err));
+      }
+    };
+    const applyUngroupSelection = () => {
+      if (!state.dieline) return;
+      const items = getSelectedItemsForGroup();
+      try {
+        const res = VectorCAD.ungroupSegments(state.dieline, items);
+        commitVectorEdit(res.model);
+        vectorMessage('Grupo desagrupado (Ctrl+Shift+G).');
+      } catch (err) {
+        vectorMessage(err.message || String(err));
+      }
+    };
+    const btnGroup = document.getElementById('vector-btn-group');
+    if (btnGroup) btnGroup.onclick = applyGroupSelection;
+    const btnUngroup = document.getElementById('vector-btn-ungroup');
+    if (btnUngroup) btnUngroup.onclick = applyUngroupSelection;
 
     const toggleMoveCopyRepeat = (forceState = null) => {
       const distInp = document.getElementById('vector-move-dist');
@@ -8011,6 +8206,14 @@
       if (e.key === 'Shift' && vectorEditing && vectorTool === 'move' && vectorDraft?.moveRef) {
         moveShiftHeld = true;
         render2FDieline();
+      }
+
+      // Ctrl + G: agrupar selección; Ctrl + Shift + G: desagrupar
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'g' || e.key === 'G') && !isTypingInInput) {
+        e.preventDefault();
+        if (e.shiftKey) applyUngroupSelection();
+        else applyGroupSelection();
+        return;
       }
 
       // Ctrl + Shift + S: en Paralelo activa/desactiva Repetir distancia; en Mover copia y fija la distancia para repetir

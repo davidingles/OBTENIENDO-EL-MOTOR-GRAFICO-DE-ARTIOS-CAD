@@ -3637,6 +3637,25 @@ body.vicente-focus-mode .right-floating-container {
   cursor: pointer;
 }
 
+/* Barra de herramientas en 2 filas con iconos/botones un poco más grandes */
+#vector-controls.vector-dock-bar .vector-tools {
+  display: grid;
+  grid-template-columns: repeat(12, auto);
+  gap: 5px;
+  align-items: stretch;
+  margin-bottom: 0;
+}
+#vector-controls.vector-dock-bar .vector-tools button {
+  font-size: 13px;
+  padding: 5px 10px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.right-floating-container {
+  top: 86px;
+}
+
+
 
 
 
