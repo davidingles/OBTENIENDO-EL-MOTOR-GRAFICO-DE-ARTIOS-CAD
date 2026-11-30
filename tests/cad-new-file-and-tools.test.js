@@ -34,6 +34,12 @@ test('HTML incluye herramientas Rectángulo y Guía, modal horizontal inferior y
   assert.match(html, /id="vector-guide-angle"/);
   assert.doesNotMatch(html, /id="vector-btn-add-guide"/);
   assert.match(html, /id="vector-line-len"[\s\S]*?id="vector-line-angle"/);
+  assert.match(html, /id="vector-tool-guide"[\s\S]*?id="vector-tool-parallel"[^>]*>.*Paralelo/);
+  assert.match(html, /id="vector-modal-parallel-fields"/);
+  assert.match(html, /id="vector-parallel-dist"/);
+  assert.match(html, /id="vector-modal-esc"[^>]*>Esc</);
+  assert.match(html, /id="btn-vicente-mode"[\s\S]*?id="btn-app-reset"/);
+  assert.match(css, /body\.vicente-focus-mode\s+#drawer-panel,\s*body\.vicente-focus-mode\s+\.right-floating-container\s*\{[\s\S]*display:\s*none\s*!important;/);
   assert.match(html, /id="unsaved-changes-dialog"/);
 
   // El modal debe estar dentro de canvas-2d-stage (parte inferior del canvas)
@@ -117,4 +123,26 @@ test('VectorCAD guías con ángulo: añadir, detectar e imantar a guía inclinad
   assert.equal(snapInter.snapType, 'endpoint');
   assert.ok(Math.abs(snapInter.x - 100) < 0.01);
   assert.ok(Math.abs(snapInter.y - (-100)) < 0.01);
+});
+
+test('VectorCAD Paralelo: encuentra la línea/guía más próxima y crea una guía paralela al lado del clic', () => {
+  let m = blankModel();
+  m = VectorCAD.addLine(m, { x: 0, y: 0 }, { x: 200, y: 0 }, 'cut');
+  m = VectorCAD.addGuide(m, 'v', 50);
+
+  // Clic cerca del segmento horizontal (y=10 -> lado +Y)
+  const refH = VectorCAD.findNearestReference(m, { x: 120, y: 10 });
+  assert.equal(refH.type, 'segment');
+  m = VectorCAD.addParallelGuide(m, refH, { x: 120, y: 10 }, 25);
+  const lastH = m.guides[m.guides.length - 1];
+  assert.equal(lastH.orientation, 'h');
+  assert.equal(lastH.pos, 25);
+
+  // Clic cerca de la guía vertical x=50 (x=42 -> lado izquierdo -X)
+  const refV = VectorCAD.findNearestReference(m, { x: 42, y: 80 });
+  assert.equal(refV.type, 'guide');
+  m = VectorCAD.addParallelGuide(m, refV, { x: 42, y: 80 }, 15);
+  const lastV = m.guides[m.guides.length - 1];
+  assert.equal(lastV.orientation, 'v');
+  assert.equal(lastV.pos, 35);
 });

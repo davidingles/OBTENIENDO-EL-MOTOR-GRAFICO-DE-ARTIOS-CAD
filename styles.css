@@ -3493,4 +3493,110 @@ html[data-theme="dark"] .canvas-2d-stage .vector-modal-close:hover {
   color: #f8fafc;
 }
 
+/* Botón Esc en la barra inferior de herramientas */
+.canvas-2d-stage .btn-vector-modal-esc {
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #f1f5f9;
+  color: #0f172a;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+.canvas-2d-stage .btn-vector-modal-esc:hover {
+  background: #ef4444;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+.canvas-2d-stage .btn-vector-modal-esc + .vector-modal-close {
+  margin-left: 4px;
+}
+html[data-theme="dark"] .canvas-2d-stage .btn-vector-modal-esc {
+  background: #1e293b;
+  border-color: #475569;
+  color: #f1f5f9;
+}
+html[data-theme="dark"] .canvas-2d-stage .btn-vector-modal-esc:hover {
+  background: #dc2626;
+  border-color: #ef4444;
+  color: #ffffff;
+}
+
+/* Badge de distancia fijada en Paralelo (Ctrl+Shift+S) */
+.vector-parallel-locked-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(2, 132, 199, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #0284c7;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.vector-parallel-locked-badge.hidden {
+  display: none !important;
+}
+html[data-theme="dark"] .vector-parallel-locked-badge {
+  color: #38bdf8;
+}
+
+/* Botón Vicente (encima de Reset: modo concentración) */
+.btn-canvas-vicente {
+  position: absolute;
+  bottom: 82px;
+  left: 18px;
+  z-index: 6;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  border: 2px solid #15803d;
+  background: #16a34a;
+  color: #ffffff;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(22, 163, 74, 0.34);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
+  user-select: none;
+}
+.btn-canvas-vicente:hover {
+  background: #15803d;
+  border-color: #166534;
+  transform: scale(1.05);
+}
+.btn-canvas-vicente.active,
+body.vicente-focus-mode .btn-canvas-vicente {
+  background: #dc2626;
+  border-color: #b91c1c;
+  box-shadow: 0 6px 20px rgba(220, 38, 38, 0.45);
+}
+.btn-canvas-vicente.active:hover,
+body.vicente-focus-mode .btn-canvas-vicente:hover {
+  background: #b91c1c;
+  border-color: #991b1b;
+}
+.btn-canvas-vicente:active {
+  transform: scale(0.96);
+}
+
+/* Modo Vicente activo: oculta visor 3D y panel izquierdo de opciones, manteniendo los iconos de la barra vertical */
+body.vicente-focus-mode #drawer-panel,
+body.vicente-focus-mode .right-floating-container {
+  display: none !important;
+}
+
+
 

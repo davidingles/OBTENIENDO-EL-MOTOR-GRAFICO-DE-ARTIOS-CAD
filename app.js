@@ -4423,7 +4423,25 @@
     startOverlay.classList.toggle('hidden', Boolean(state.dieline));
   }
 
+  function toggleVicenteFocusMode(forceState = null) {
+    const body = typeof document !== 'undefined' ? document.body : null;
+    const btn = document.getElementById('btn-vicente-mode');
+    if (!body) return false;
+    const next = forceState === null
+      ? !body.classList.contains('vicente-focus-mode')
+      : Boolean(forceState);
+    body.classList.toggle('vicente-focus-mode', next);
+    if (btn) {
+      btn.classList?.toggle?.('active', next);
+      if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-pressed', String(next));
+    }
+    if (typeof onWindowResize === 'function') onWindowResize();
+    render2FDieline();
+    return next;
+  }
+
   function resetAppToInitialState() {
+    toggleVicenteFocusMode(false);
     modelRevision++;
     resizeRevision++;
     clearTimeout(livePacdoraTimer);
@@ -4821,12 +4839,15 @@
       showThemeToast('Theme Cimpack estará disponible próximamente.');
     });
 
-    // Botones de inicio rápido (debajo de Girar troquel 90°) y Reset de la app
+    // Botones de inicio rápido (debajo de Girar troquel 90°), Vicente y Reset de la app
     document.getElementById('btn-start-new-b1')?.addEventListener('click', () => {
       confirmUnsavedChanges(() => startNewB1Box());
     });
     document.getElementById('btn-start-new-dieline')?.addEventListener('click', () => {
       confirmUnsavedChanges(() => openMyModelsModal());
+    });
+    document.getElementById('btn-vicente-mode')?.addEventListener('click', () => {
+      toggleVicenteFocusMode();
     });
     document.getElementById('btn-app-reset')?.addEventListener('click', () => {
       confirmUnsavedChanges(() => resetAppToInitialState());
@@ -5471,6 +5492,8 @@
   let vectorEditing=false, vectorSelection=null;
   let vectorTool='select', vectorDraft=null, vectorPointer=null, holeDrag=null, boxSelect=null, boxSelectCandidate=null;
   let guideOrientation = 'h';
+  let parallelLockedDist = null;
+  let lastParallelDist = null;
   let lastCanvas2DMouse = { x: 0, y: 0, screenX: NaN, screenY: NaN, over: false };
   function parseOptionalPositive(id) {
     const raw = String(document.getElementById(id)?.value ?? '').trim().replace(',', '.');
@@ -5501,6 +5524,17 @@
     }
     return cursor;
   }
+  function updateParallelLockedUI() {
+    const badge = document.getElementById('vector-parallel-locked-badge');
+    if (!badge) return;
+    if (parallelLockedDist !== null && parallelLockedDist > 0) {
+      badge.textContent = `🔒 Fija: ${parallelLockedDist} mm`;
+      badge.classList?.remove?.('hidden');
+    } else {
+      badge.textContent = '';
+      badge.classList?.add?.('hidden');
+    }
+  }
   function resetVectorToolInputs() {
     const clearIds = [
       'vector-line-len',
@@ -5513,6 +5547,7 @@
       'vector-handle-height',
       'vector-handle-radius',
       'vector-guide-angle',
+      'vector-parallel-dist',
       'vector-scale-origin'
     ];
     for (const id of clearIds) {
@@ -5525,6 +5560,7 @@
       ['vector-box-xy', '-20 0'],
       ['vector-scale-factor', '1'],
       ['vector-value', '5'],
+      ['vector-corner-value', '5'],
       ['vector-kind', 'cut']
     ];
     for (const [id, val] of defaults) {
@@ -5534,6 +5570,9 @@
     const boxCopy = document.getElementById('vector-box-is-copy');
     if (boxCopy) boxCopy.checked = false;
     guideOrientation = 'h';
+    parallelLockedDist = null;
+    lastParallelDist = null;
+    updateParallelLockedUI();
     document.getElementById('vector-btn-guide-h')?.classList?.add?.('active');
     document.getElementById('vector-btn-guide-v')?.classList?.remove?.('active');
   }
@@ -5610,6 +5649,9 @@
     const circleFields = document.getElementById('vector-modal-circle-fields');
     const handleFields = document.getElementById('vector-modal-handle-fields');
     const guideFields = document.getElementById('vector-modal-guide-fields');
+    const parallelFields = document.getElementById('vector-modal-parallel-fields');
+    const cornerFields = document.getElementById('vector-modal-corner-fields');
+    const genericFields = document.getElementById('vector-modal-generic-fields');
     const holeFields = document.getElementById('vector-modal-hole-fields');
     const boxFields = document.getElementById('vector-modal-box-fields');
     const dimFields = document.getElementById('vector-modal-dim-fields');
@@ -5623,6 +5665,9 @@
         circleFields.hidden = true;
         handleFields.hidden = true;
         if (guideFields) guideFields.hidden = true;
+        if (parallelFields) parallelFields.hidden = true;
+        if (cornerFields) cornerFields.hidden = true;
+        if (genericFields) genericFields.hidden = true;
         holeFields.hidden = true;
         if (boxFields) boxFields.hidden = true;
         if (dimFields) dimFields.hidden = true;
@@ -5649,6 +5694,37 @@
         modal.hidden = false;
         modalTitle.textContent = 'Guía infinita';
         if (guideFields) guideFields.hidden = false;
+      } else if (vectorTool === 'parallel') {
+        modal.hidden = false;
+        modalTitle.textContent = 'Paralelo';
+        if (parallelFields) parallelFields.hidden = false;
+        updateParallelLockedUI();
+      } else if (vectorTool === 'chamfer' || vectorTool === 'fillet') {
+        modal.hidden = false;
+        modalTitle.textContent = vectorTool === 'chamfer' ? 'Chaflán' : 'Radio';
+        if (cornerFields) {
+          cornerFields.hidden = false;
+          const lbl = document.getElementById('vector-corner-value-label');
+          if (lbl && lbl.firstChild) lbl.firstChild.textContent = vectorTool === 'chamfer' ? 'Distancia (mm) ' : 'Radio (mm) ';
+          const cv = document.getElementById('vector-corner-value');
+          const vv = document.getElementById('vector-value');
+          if (cv && vv && document.activeElement !== cv) cv.value = vv.value;
+        }
+      } else if (['extend', 'trim', 'erase', 'erase-partial'].includes(vectorTool)) {
+        modal.hidden = false;
+        const titles = { extend: 'Extender', trim: 'Contraer', erase: 'Borrar', 'erase-partial': 'Borrado parcial' };
+        const hints = {
+          extend: 'Pulsa cerca del extremo de una línea para extenderlo hasta el siguiente trazo.',
+          trim: 'Pulsa cerca del extremo de una línea para contraerlo hasta la primera intersección.',
+          erase: 'Haz clic sobre una línea/guía o arrastra un rectángulo para borrar todas las líneas cruzadas.',
+          'erase-partial': 'Arrastra un rectángulo para borrar solo el tramo de líneas que quede dentro.'
+        };
+        modalTitle.textContent = titles[vectorTool];
+        if (genericFields) {
+          genericFields.hidden = false;
+          const gh = document.getElementById('vector-generic-hint');
+          if (gh) gh.textContent = hints[vectorTool];
+        }
       } else if (vectorTool === 'scale') {
         modal.hidden = false;
         modalTitle.textContent = 'Escalar';
@@ -5726,7 +5802,8 @@
       rect:'Pulsa dos esquinas para dibujar un rectángulo a mano, o indica ancho y alto exactos. Mayús: cuadrado.',
       circle:'Pulsa el centro y el borde para dibujar un círculo a mano, o indica un radio/diámetro exacto.',
       handle:'Pulsa dos esquinas para dibujar un asa a mano, o indica ancho y alto exactos.',
-      guide:'Haz clic en el lienzo para colocar una línea guía infinita horizontal o vertical.',
+      guide:'Haz clic en el lienzo para colocar una línea guía infinita horizontal, vertical o con ángulo.',
+      parallel:'Haz clic cerca de cualquier línea, curva o guía, indica la distancia y pulsa Enter. Ctrl+Shift+S fija la distancia.',
       extend:'Pulsa cerca del extremo que quieres extender hasta el siguiente trazo.',
       trim:'Pulsa cerca del extremo que quieres contraer hasta la primera intersección interior.',
       chamfer:'Introduce la distancia y pulsa las dos líneas que forman la esquina.',
@@ -5840,6 +5917,33 @@
         vectorMessage(`Cota ${dimType} (${len.toFixed(1)} mm) trazada y actualizada en Medidas.`);
         return;
       }
+      if (vectorTool === 'parallel') {
+        const ref = VectorCAD.findNearestReference(state.dieline, raw);
+        if (!ref) {
+          vectorMessage('No hay ninguna línea, curva o guía de referencia en el lienzo.');
+          return;
+        }
+        if (parallelLockedDist !== null && parallelLockedDist > 0) {
+          const model = VectorCAD.addParallelGuide(state.dieline, ref, raw, parallelLockedDist);
+          vectorDraft = null; vectorSelection = null;
+          recordUndoState();
+          state.dieline = model;
+          markModelModified();
+          vectorRefreshControls();
+          vectorMessage(`Guía paralela creada a ${parallelLockedDist} mm (distancia fijada).`);
+          return;
+        }
+        vectorDraft = { parallelRef: ref, clickPoint: { x: raw.x, y: raw.y } };
+        vectorPointer = raw;
+        vectorRefreshControls();
+        const distInp = document.getElementById('vector-parallel-dist');
+        if (distInp) {
+          distInp.focus();
+          distInp.select();
+        }
+        vectorMessage('Introduce la distancia (mm) y pulsa Enter (o Ctrl+Shift+S para fijarla).');
+        return;
+      }
       if (vectorTool === 'guide') {
         const customAngle = parseOptionalFinite('vector-guide-angle');
         let model;
@@ -5943,19 +6047,23 @@
         if (!vectorDraft) {
           vectorDraft = { point: p };
           vectorPointer = p;
-          vectorMessage('Pulsa el final de la línea. Mantén Mayús para ortogonal.');
+          vectorMessage('Pulsa el siguiente punto para continuar la línea (Esc para terminar). Mantén Mayús para ortogonal.');
           render2FDieline();
           return;
         }
         const endP = computeLineEndPoint(vectorDraft.point, p, fixedLen, fixedAngle);
         const model = VectorCAD.addLine(state.dieline, vectorDraft.point, endP, kind);
-        vectorDraft = null; vectorSelection = null;
+        // Encadenar automáticamente: el final de esta línea pasa a ser el inicio de la siguiente hasta pulsar Esc
+        vectorDraft = { point: { x: endP.x, y: endP.y } };
+        vectorPointer = { x: endP.x, y: endP.y };
+        vectorSelection = null;
         // Longitud y ángulo son de un solo uso: limpiar tras trazar la línea
         const lenInp = document.getElementById('vector-line-len');
         const angInp = document.getElementById('vector-line-angle');
         if (lenInp) lenInp.value = '';
         if (angInp) angInp.value = '';
         commitVectorEdit(model);
+        vectorMessage('Línea trazada. Pulsa el siguiente punto para continuar o Esc para terminar.');
         return;
       }
       if (vectorTool === 'select') {
@@ -6162,6 +6270,51 @@
         ctx.stroke(); ctx.fill();
       }
       ctx.restore();
+    }
+
+    // 2b. Parallel Guide Tool preview (resalta la referencia más cercana y previsualiza la guía paralela)
+    if (vectorTool === 'parallel') {
+      const ref = vectorDraft?.parallelRef || VectorCAD.findNearestReference(state.dieline, vectorPointer);
+      const refClick = vectorDraft?.clickPoint || vectorPointer;
+      if (ref) {
+        const diag = Math.hypot(ctx.canvas.width, ctx.canvas.height) + 200;
+        ctx.save();
+        // Resaltar línea/curva/guía de referencia más cercana
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+        ctx.lineWidth = 2.2 * dpr;
+        ctx.beginPath();
+        if (ref.type === 'segment' && ref.segment) {
+          ctx.moveTo(tf.toScreenX(ref.segment.x1), tf.toScreenY(ref.segment.y1));
+          ctx.lineTo(tf.toScreenX(ref.segment.x2), tf.toScreenY(ref.segment.y2));
+        } else {
+          const sx0 = tf.toScreenX(ref.p0.x), sy0 = tf.toScreenY(ref.p0.y);
+          ctx.moveTo(sx0 - ref.v.x * diag, sy0 - ref.v.y * diag);
+          ctx.lineTo(sx0 + ref.v.x * diag, sy0 + ref.v.y * diag);
+        }
+        ctx.stroke();
+
+        // Previsualización de la guía paralela infinita
+        const typedDist = parseOptionalPositive('vector-parallel-dist');
+        const previewDist = typedDist || parallelLockedDist || Math.max(0.5, ref.dist);
+        if (previewDist > 0) {
+          const params = VectorCAD.parallelGuideParams(ref, refClick, previewDist);
+          const px = tf.toScreenX(params.pOffset.x), py = tf.toScreenY(params.pOffset.y);
+          ctx.strokeStyle = 'rgba(148, 197, 255, 0.65)';
+          ctx.lineWidth = 1.4 * dpr;
+          ctx.setLineDash([8 * dpr, 6 * dpr]);
+          ctx.beginPath();
+          ctx.moveTo(px - params.v.x * diag, py - params.v.y * diag);
+          ctx.lineTo(px + params.v.x * diag, py + params.v.y * diag);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = '#93c5fd';
+          ctx.font = 11 * dpr + 'px sans-serif';
+          const tag = parallelLockedDist ? `Paralelo ${previewDist.toFixed(1)} mm 🔒` : `Paralelo ${previewDist.toFixed(1)} mm`;
+          ctx.fillText(tag, tf.toScreenX(refClick.x) + 10 * dpr, tf.toScreenY(refClick.y) - 8 * dpr);
+        }
+        ctx.restore();
+      }
+      return;
     }
 
     // 3. Guide Tool infinite preview (horizontal, vertical o ángulo personalizado)
@@ -6565,13 +6718,91 @@
     if (toggleBtnEl) toggleBtnEl.onclick = () => toggle(!vectorEditing);
     const closeBtnEl = document.getElementById('vector-close');
     if (closeBtnEl) closeBtnEl.onclick = () => toggle(false);
-    for(const tool of ['select','dimension','line','rect','circle','handle','guide','extend','trim','chamfer','fillet','scale','erase','erase-partial']) {
+    for(const tool of ['select','dimension','line','rect','circle','handle','guide','parallel','extend','trim','chamfer','fillet','scale','erase','erase-partial']) {
       const btn = document.getElementById('vector-tool-'+tool);
       if (btn) btn.onclick = () => {
         if (!vectorEditing) toggle(true);
         setVectorTool(tool);
       };
     }
+
+    const releaseActiveToolWithEsc = () => {
+      vectorDraft = null;
+      vectorSelection = null;
+      boxSelect = null;
+      boxSelectCandidate = null;
+      resetVectorToolInputs();
+      if (document.activeElement && typeof document.activeElement.blur === 'function') {
+        document.activeElement.blur();
+      }
+      setVectorTool('select');
+      vectorMessage('Herramienta soltada y opciones restablecidas. Seleccionar activo.');
+    };
+
+    const btnModalEsc = document.getElementById('vector-modal-esc');
+    if (btnModalEsc) btnModalEsc.onclick = releaseActiveToolWithEsc;
+
+    // Sincronizar medida de Chaflán/Radio entre la barra inferior y el campo interno
+    const cornerValInp = document.getElementById('vector-corner-value');
+    const mainValInp = document.getElementById('vector-value');
+    if (cornerValInp && mainValInp) {
+      cornerValInp.oninput = () => { mainValInp.value = cornerValInp.value; };
+      mainValInp.oninput = () => { cornerValInp.value = mainValInp.value; };
+    }
+
+    // Herramienta Paralelo: aplicar distancia y fijarla con Ctrl+Shift+S
+    const applyParallelFromInput = (lockDistance = false) => {
+      if (!state.dieline) return;
+      const distInp = document.getElementById('vector-parallel-dist');
+      const typed = parseOptionalPositive('vector-parallel-dist');
+      const dist = typed || parallelLockedDist || lastParallelDist;
+      if (!dist || !(dist > 0)) {
+        vectorMessage('Introduce una distancia positiva en milímetros para la guía paralela.');
+        return;
+      }
+      lastParallelDist = dist;
+      if (lockDistance) {
+        parallelLockedDist = dist;
+        updateParallelLockedUI();
+      }
+      if (vectorDraft?.parallelRef && vectorDraft?.clickPoint) {
+        try {
+          const model = VectorCAD.addParallelGuide(state.dieline, vectorDraft.parallelRef, vectorDraft.clickPoint, dist);
+          vectorDraft = null;
+          vectorSelection = null;
+          recordUndoState();
+          state.dieline = model;
+          markModelModified();
+          if (distInp && !lockDistance) distInp.value = '';
+          if (document.activeElement === distInp && typeof distInp.blur === 'function') distInp.blur();
+          vectorRefreshControls();
+          vectorMessage(lockDistance
+            ? `Guía paralela a ${dist} mm creada y distancia fijada (Ctrl+Shift+S). Haz clic para repetir o Esc para soltar.`
+            : `Guía paralela a ${dist} mm creada.`);
+        } catch (err) {
+          vectorMessage(err.message || String(err));
+        }
+      } else if (lockDistance) {
+        if (document.activeElement === distInp && typeof distInp.blur === 'function') distInp.blur();
+        vectorRefreshControls();
+        vectorMessage(`Distancia paralela fijada en ${dist} mm (Ctrl+Shift+S). Haz clic en el lienzo para crear paralelos.`);
+      } else {
+        vectorMessage('Haz clic en el lienzo cerca de la línea o guía de referencia.');
+      }
+    };
+
+    const parallelDistInp = document.getElementById('vector-parallel-dist');
+    if (parallelDistInp) {
+      parallelDistInp.oninput = () => render2FDieline();
+      parallelDistInp.onkeydown = (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          applyParallelFromInput(false);
+        }
+      };
+    }
+    const btnApplyParallel = document.getElementById('vector-btn-apply-parallel');
+    if (btnApplyParallel) btnApplyParallel.onclick = () => applyParallelFromInput(false);
 
     // Herramienta Guía infinita (Horizontal / Vertical / Ángulo + borrar guías)
     const setGuideOrientation = (orient) => {
@@ -6934,14 +7165,18 @@
 
       if (e.key === 'Escape') {
         if (vectorEditing || vectorTool !== 'select' || vectorDraft || vectorSelection) {
-          vectorDraft = null; vectorSelection = null; boxSelect = null; boxSelectCandidate = null;
-          if (isTypingInInput && typeof document.activeElement?.blur === 'function') {
-            document.activeElement.blur();
-          }
-          setVectorTool('select');
-          vectorMessage('Herramienta deseleccionada. Seleccionar activo.');
+          releaseActiveToolWithEsc();
         }
         return;
+      }
+
+      // Ctrl + Shift + S: en herramienta Paralelo fija/graba la distancia para repetir paralelos hasta pulsar Esc
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 's' || e.key === 'S')) {
+        if (vectorEditing && vectorTool === 'parallel') {
+          e.preventDefault();
+          applyParallelFromInput(true);
+          return;
+        }
       }
 
       // Barra espaciadora: en herramienta Guía alterna entre Horizontal y Vertical

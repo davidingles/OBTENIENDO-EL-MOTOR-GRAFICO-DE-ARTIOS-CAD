@@ -138,6 +138,70 @@
     return found;
   }
 
+  function findNearestReference(model,p){
+    let best=Infinity,found=null;
+    for(const kind of ['cut','fold']){
+      const segs=list(model,kind)||[];
+      for(let index=0;index<segs.length;index++){
+        const s=segs[index];
+        const dx=s.x2-s.x1,dy=s.y2-s.y1,lenSq=dx*dx+dy*dy;
+        if(lenSq<1e-8)continue;
+        const t=Math.max(0,Math.min(1,((p.x-s.x1)*dx+(p.y-s.y1)*dy)/lenSq));
+        const px=s.x1+t*dx,py=s.y1+t*dy;
+        const d=Math.hypot(p.x-px,p.y-py);
+        if(d<best){
+          best=d;
+          const len=Math.sqrt(lenSq);
+          found={
+            type:'segment',kind,index,segment:s,
+            p0:{x:s.x1,y:s.y1},
+            v:{x:dx/len,y:dy/len},
+            dist:d
+          };
+        }
+      }
+    }
+    const guides=Array.isArray(model?.guides)?model.guides:[];
+    for(const g of guides){
+      const def=guideLineDef(g);
+      const d=Math.abs((p.x-def.p.x)*def.v.y-(p.y-def.p.y)*def.v.x);
+      if(d<best){
+        best=d;
+        found={
+          type:'guide',id:g.id,guide:g,
+          p0:def.p,
+          v:def.v,
+          dist:d
+        };
+      }
+    }
+    return found;
+  }
+
+  function parallelGuideParams(ref,clickPoint,dist){
+    const dVal=Number(dist);
+    if(!ref||!ref.v||!Number.isFinite(dVal)||dVal<=0)throw Error('Indica una distancia positiva en milímetros.');
+    const nx=-ref.v.y,ny=ref.v.x;
+    const signed=(clickPoint.x-ref.p0.x)*nx+(clickPoint.y-ref.p0.y)*ny;
+    const side=signed>=0?1:-1;
+    const pOffset={x:ref.p0.x+nx*side*dVal,y:ref.p0.y+ny*side*dVal};
+    if(Math.abs(ref.v.y)<1e-6){
+      return {orientation:'h',pos:+pOffset.y.toFixed(3),pOffset,v:ref.v,side};
+    }
+    if(Math.abs(ref.v.x)<1e-6){
+      return {orientation:'v',pos:+pOffset.x.toFixed(3),pOffset,v:ref.v,side};
+    }
+    const angleDeg=+(Math.atan2(-ref.v.y,ref.v.x)*180/Math.PI).toFixed(3);
+    return {orientation:'a',x:+pOffset.x.toFixed(3),y:+pOffset.y.toFixed(3),angleDeg,pOffset,v:ref.v,side};
+  }
+
+  function addParallelGuide(model,ref,clickPoint,dist){
+    const params=parallelGuideParams(ref,clickPoint,dist);
+    if(params.orientation==='h')return addGuide(model,'h',params.pos);
+    if(params.orientation==='v')return addGuide(model,'v',params.pos);
+    return addGuide(model,'a',{x:params.x,y:params.y},params.angleDeg);
+  }
+
   function deleteGuide(model,id){
     const m=normalize(model);
     m.guides=(Array.isArray(m.guides)?m.guides:[]).filter(g=>g.id!==id);
@@ -603,5 +667,5 @@
     }
     return engine.enforceFlapLengthLimit(m);
   }
-  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,deleteGuide,clearGuides,collide,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
+  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,findNearestReference,parallelGuideParams,addParallelGuide,deleteGuide,clearGuides,collide,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
 });
