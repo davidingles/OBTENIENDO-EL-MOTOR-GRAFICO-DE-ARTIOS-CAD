@@ -7315,7 +7315,8 @@
     // 6. Line draft or Circle drag
     if (!vectorDraft?.point) return;
     const p = vectorDraft.point;
-    let q = vectorPointer;
+    const isTypingLineLen = document.activeElement?.id === 'vector-line-len' || document.activeElement?.id === 'vector-line-angle';
+    let q = (vectorTool === 'line' && isTypingLineLen && vectorDraft.aimPoint) ? vectorDraft.aimPoint : vectorPointer;
     if (vectorTool === 'line') {
       const fixedLen = parseOptionalPositive('vector-line-len') || 0;
       const fixedAngle = parseOptionalFinite('vector-line-angle');
@@ -7885,10 +7886,53 @@
       document.getElementById('vector-btn-guide-v')?.classList.toggle('active', !hasAngle && guideOrientation === 'v');
       render2FDieline();
     };
+    const commitDraftLineFromInput = () => {
+      if (!state.dieline || vectorTool !== 'line' || !vectorDraft?.point) return false;
+      const fixedLen = parseOptionalPositive('vector-line-len') || 0;
+      const fixedAngle = parseOptionalFinite('vector-line-angle');
+      const aimPt = vectorDraft.aimPoint || vectorPointer || lastCanvas2DMouse;
+      if (!aimPt || !(fixedLen > 0 || fixedAngle !== null)) return false;
+      const kind = document.getElementById('vector-kind')?.value === 'fold' ? 'fold' : 'cut';
+      const startP = vectorDraft.point;
+      const endP = computeLineEndPoint(startP, aimPt, fixedLen, fixedAngle);
+      try {
+        const segLen = Math.hypot(endP.x - startP.x, endP.y - startP.y);
+        const model = VectorCAD.addLine(state.dieline, startP, endP, kind);
+        vectorDraft = { point: { x: endP.x, y: endP.y } };
+        vectorPointer = { x: endP.x, y: endP.y };
+        vectorSelection = null;
+        const lInp = document.getElementById('vector-line-len');
+        const aInp = document.getElementById('vector-line-angle');
+        if (lInp) { lInp.value = ''; if (document.activeElement === lInp) lInp.blur?.(); }
+        if (aInp) { aInp.value = ''; if (document.activeElement === aInp) aInp.blur?.(); }
+        commitVectorEdit(model);
+        vectorMessage(`Línea de ${segLen.toFixed(1)} mm trazada. Mueve el ratón para continuar o Esc para terminar.`);
+        return true;
+      } catch (err) {
+        vectorMessage(err.message || String(err));
+        return false;
+      }
+    };
     const lineLenInp = document.getElementById('vector-line-len');
-    if (lineLenInp) lineLenInp.oninput = () => render2FDieline();
+    if (lineLenInp) {
+      lineLenInp.oninput = () => render2FDieline();
+      lineLenInp.onkeydown = (e) => {
+        if (e.key === 'Enter' && vectorDraft?.point) {
+          e.preventDefault();
+          commitDraftLineFromInput();
+        }
+      };
+    }
     const lineAngleInp = document.getElementById('vector-line-angle');
-    if (lineAngleInp) lineAngleInp.oninput = () => render2FDieline();
+    if (lineAngleInp) {
+      lineAngleInp.oninput = () => render2FDieline();
+      lineAngleInp.onkeydown = (e) => {
+        if (e.key === 'Enter' && vectorDraft?.point) {
+          e.preventDefault();
+          commitDraftLineFromInput();
+        }
+      };
+    }
     const btnClearGuides = document.getElementById('vector-btn-clear-guides');
     if (btnClearGuides) btnClearGuides.onclick = () => {
       if (!state.dieline?.guides?.length) {
@@ -8285,6 +8329,27 @@
           if (!vectorEditing) toggle(true);
           setVectorTool(lastUsedVectorTool);
           vectorMessage(`Herramienta anterior recuperada (${lastUsedVectorTool}).`);
+          return;
+        }
+      }
+
+      // En Línea tras el 1er clic: teclear directamente una cifra escribe en Longitud (mm) manteniendo la dirección y ángulo del ratón
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && vectorEditing && vectorTool === 'line' && vectorDraft?.point && !isTypingInInput) {
+        if (/^[0-9.,]$/.test(e.key)) {
+          e.preventDefault();
+          const pt = vectorPointer || lastCanvas2DMouse;
+          if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+            vectorDraft.aimPoint = { x: pt.x, y: pt.y };
+          }
+          const lenInp = document.getElementById('vector-line-len');
+          if (lenInp) {
+            lenInp.value = e.key === ',' ? '.' : e.key;
+            lenInp.focus();
+            if (typeof lenInp.setSelectionRange === 'function') {
+              lenInp.setSelectionRange(lenInp.value.length, lenInp.value.length);
+            }
+          }
+          render2FDieline();
           return;
         }
       }
