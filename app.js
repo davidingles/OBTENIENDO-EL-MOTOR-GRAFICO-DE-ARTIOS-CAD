@@ -5998,6 +5998,14 @@
         if (boxFields) boxFields.hidden = false;
         const badge = document.getElementById('vector-box-count-badge');
         if (badge) badge.textContent = `${sel.items.length} trazos seleccionados`;
+      } else if (vectorTool === 'select' && (sel?.type === 'line' || sel?.type === 'guide')) {
+        modal.hidden = false;
+        modalTitle.textContent = 'Seleccionar (S)';
+        if (genericFields) {
+          genericFields.hidden = false;
+          const gh = document.getElementById('vector-generic-hint');
+          if (gh) gh.textContent = 'Atajo S: selecciona el vector más cercano · Shift + 2º clic: selecciona todos los vectores unidos al primero · Supr: borrar · Esc: deseleccionar.';
+        }
       } else {
         modal.hidden = true;
       }
@@ -6517,6 +6525,23 @@
         return;
       }
       if (vectorTool === 'select') {
+        if (e.shiftKey) {
+          const baseRef = vectorSelection?.type === 'line'
+            ? vectorSelection
+            : (hit || (() => {
+                const nr = VectorCAD.findNearestReference(state.dieline, raw);
+                return nr && nr.type !== 'guide' ? { type: 'line', kind: nr.kind || 'cut', index: nr.index } : null;
+              })());
+          if (baseRef) {
+            const chain = VectorCAD.selectConnectedChain(state.dieline, baseRef);
+            if (chain.items.length > 0) {
+              vectorSelection = { type: 'multi', box: chain.box, items: chain.items };
+              vectorRefreshControls();
+              vectorMessage(`${chain.items.length} vectores unidos seleccionados (Shift + 2º clic).`);
+              return;
+            }
+          }
+        }
         const arrowHit = hitTestArrow(state.dieline, raw, 12 * canvas.width / rect.width / tf.scale);
         if (arrowHit) {
           vectorSelection = { type: 'dimension', arrow: arrowHit };
@@ -8108,6 +8133,43 @@
           e.preventDefault();
           if (!vectorEditing) toggle(true);
           setVectorTool('erase');
+          return;
+        }
+      }
+
+      // Tecla S: activa Seleccionar y selecciona el vector más cercano al cursor (con Shift: selecciona toda la cadena unida)
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 's' || e.key === 'S') && !isTypingInInput) {
+        if (lastCanvas2DMouse.over && state.dieline) {
+          e.preventDefault();
+          const prevSel = vectorSelection;
+          if (!vectorEditing) toggle(true);
+          setVectorTool('select');
+          const pt = { x: lastCanvas2DMouse.x, y: lastCanvas2DMouse.y };
+          if (e.shiftKey) {
+            const baseRef = prevSel?.type === 'line'
+              ? prevSel
+              : (() => {
+                  const nr = VectorCAD.findNearestReference(state.dieline, pt);
+                  return nr && nr.type !== 'guide' ? { type: 'line', kind: nr.kind || 'cut', index: nr.index } : null;
+                })();
+            if (baseRef) {
+              const chain = VectorCAD.selectConnectedChain(state.dieline, baseRef);
+              if (chain.items.length > 0) {
+                vectorSelection = { type: 'multi', box: chain.box, items: chain.items };
+                vectorRefreshControls();
+                vectorMessage(`${chain.items.length} vectores unidos seleccionados.`);
+                return;
+              }
+            }
+          }
+          const nearest = VectorCAD.findNearestReference(state.dieline, pt);
+          if (nearest) {
+            vectorSelection = nearest.type === 'guide'
+              ? { type: 'guide', id: nearest.id, guide: nearest.guide }
+              : { type: 'line', kind: nearest.kind || 'cut', index: nearest.index };
+            vectorRefreshControls();
+            vectorMessage('Vector más cercano seleccionado. Shift + 2º clic selecciona todos los vectores unidos.');
+          }
           return;
         }
       }

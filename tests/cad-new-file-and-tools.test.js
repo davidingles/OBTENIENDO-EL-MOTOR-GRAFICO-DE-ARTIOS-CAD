@@ -51,7 +51,8 @@ test('HTML incluye herramientas Rectángulo y Guía, modal horizontal inferior y
   assert.match(html, /id="vector-parallel-dist"/);
   assert.match(html, /id="vector-parallel-repeat"[\s\S]*?Repetir distancia/);
   assert.match(html, /id="vector-modal-esc"[^>]*>Esc</);
-  assert.match(html, /id="btn-vicente-mode"[\s\S]*?id="btn-app-reset"/);
+  assert.match(html, /id="btn-vicente-mode"[^>]*>Modo ZEN</);
+  assert.match(css, /\.btn-canvas-vicente\s*\{[\s\S]*bottom:\s*18px;[\s\S]*right:\s*18px;/);
   assert.match(css, /body\.vicente-focus-mode\s+#drawer-panel,\s*body\.vicente-focus-mode\s+\.right-floating-container\s*\{[\s\S]*display:\s*none\s*!important;/);
   assert.match(html, /id="unsaved-changes-dialog"/);
 
@@ -277,4 +278,18 @@ test('VectorCAD copyReference copia sin borrar el original y eraseSegmentSpan (X
   const resFull = VectorCAD.eraseSegmentSpan(m2, { x: 40, y: 1 });
   assert.equal(resFull.partial, false);
   assert.equal(resFull.model.cutSegments.length, 0);
+});
+
+test('VectorCAD selectConnectedChain selecciona todos los vectores unidos al primero y excluye los desconectados', () => {
+  let m = blankModel();
+  // Cadena conectada de 3 segmentos (L + continuación en fold)
+  m = VectorCAD.addLine(m, { x: 0, y: 0 }, { x: 100, y: 0 }, 'cut');
+  m = VectorCAD.addLine(m, { x: 100, y: 0 }, { x: 100, y: 80 }, 'cut');
+  m = VectorCAD.addLine(m, { x: 100, y: 80 }, { x: 0, y: 80 }, 'fold');
+  // Segmento desconectado aparte
+  m = VectorCAD.addLine(m, { x: 300, y: 300 }, { x: 400, y: 300 }, 'cut');
+
+  const chain = VectorCAD.selectConnectedChain(m, { kind: 'cut', index: 0 });
+  assert.equal(chain.items.length, 3);
+  assert.ok(chain.box && chain.box.minX === 0 && chain.box.maxX === 100 && chain.box.maxY === 80);
 });

@@ -546,6 +546,45 @@
     return {model:m,entityType:'segment',partial:true};
   }
 
+  function selectConnectedChain(model,startRef,tolerance=0.5){
+    if(!model||!startRef||startRef.type==='guide')return {items:[],box:null};
+    const all=[];
+    for(const kind of ['cut','fold']){
+      (list(model,kind)||[]).forEach((s,index)=>all.push({s,kind,index}));
+    }
+    const startIdx=all.findIndex(item=>item.kind===(startRef.kind||'cut')&&item.index===startRef.index);
+    if(startIdx<0)return {items:[],box:null};
+    const tol=Math.max(0.05,Number(tolerance)||0.5);
+    const ptsTouch=(x1,y1,x2,y2)=>Math.hypot(x1-x2,y1-y2)<=tol;
+    const connected=(u,v)=>{
+      if(u.s.vectorGroup&&v.s.vectorGroup&&u.s.vectorGroup===v.s.vectorGroup)return true;
+      return ptsTouch(u.s.x1,u.s.y1,v.s.x1,v.s.y1)
+        || ptsTouch(u.s.x1,u.s.y1,v.s.x2,v.s.y2)
+        || ptsTouch(u.s.x2,u.s.y2,v.s.x1,v.s.y1)
+        || ptsTouch(u.s.x2,u.s.y2,v.s.x2,v.s.y2);
+    };
+    const visited=new Set([startIdx]);
+    const queue=[startIdx];
+    while(queue.length){
+      const cur=queue.shift();
+      const curItem=all[cur];
+      for(let i=0;i<all.length;i++){
+        if(visited.has(i))continue;
+        if(connected(curItem,all[i])){
+          visited.add(i);
+          queue.push(i);
+        }
+      }
+    }
+    const items=[...visited].map(i=>all[i]);
+    let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+    for(const {s} of items){
+      minX=Math.min(minX,s.x1,s.x2);maxX=Math.max(maxX,s.x1,s.x2);
+      minY=Math.min(minY,s.y1,s.y2);maxY=Math.max(maxY,s.y1,s.y2);
+    }
+    return {items,box:items.length?{minX,maxX,minY,maxY}:null};
+  }
+
   function deleteGuide(model,id){
     const m=normalize(model);
     m.guides=(Array.isArray(m.guides)?m.guides:[]).filter(g=>g.id!==id);
@@ -1013,5 +1052,5 @@
     }
     return engine.enforceFlapLengthLimit(m);
   }
-  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,findNearestReference,parallelDistanceToPoint,parallelEntityPreview,addParallelEntity,parallelGuideParams,addParallelGuide,evalCubicBezier,sampleBezierPathPoints,upsertBezierPath,hitBezierControl,getReferenceSegments,moveReference,copyReference,eraseSegmentSpan,deleteGuide,clearGuides,collide,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
+  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,findNearestReference,parallelDistanceToPoint,parallelEntityPreview,addParallelEntity,parallelGuideParams,addParallelGuide,evalCubicBezier,sampleBezierPathPoints,upsertBezierPath,hitBezierControl,getReferenceSegments,moveReference,copyReference,eraseSegmentSpan,selectConnectedChain,deleteGuide,clearGuides,collide,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
 });
