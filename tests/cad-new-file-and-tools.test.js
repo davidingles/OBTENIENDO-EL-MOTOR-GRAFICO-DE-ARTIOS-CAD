@@ -345,3 +345,18 @@ test('VectorCAD Espejo/Array, Grupo/Desagrupar y Trazo color funcionan correctam
   assert.equal(extended.cutSegments[0].x1, 0, 'El extremo izquierdo no debe reducirse ni alterarse');
   assert.equal(extended.cutSegments[0].x2, 200, 'El extremo derecho debe prolongarse hasta x=200');
 });
+
+test('VectorCAD selectShortestConnectedPath selecciona todos los vectores concatenados desde el primero hasta el último', () => {
+  let m = blankModel();
+  // Cadena de 4 segmentos concatenados: 0 -> 1 -> 2 -> 3
+  m = VectorCAD.addLine(m, { x: 0, y: 0 }, { x: 50, y: 0 }, 'cut');     // 0
+  m = VectorCAD.addLine(m, { x: 50, y: 0 }, { x: 100, y: 0 }, 'cut');   // 1
+  m = VectorCAD.addLine(m, { x: 100, y: 0 }, { x: 100, y: 50 }, 'cut'); // 2
+  m = VectorCAD.addLine(m, { x: 100, y: 50 }, { x: 150, y: 50 }, 'cut');// 3
+
+  // Seleccionar desde el 0 hasta el 2 debe devolver exactamente [0, 1, 2] y excluir el 3
+  const res = VectorCAD.selectShortestConnectedPath(m, { kind: 'cut', index: 0 }, { kind: 'cut', index: 2 });
+  assert.equal(res.connected, true);
+  assert.equal(res.items.length, 3);
+  assert.deepEqual(res.items.map(it => it.index), [0, 1, 2]);
+});

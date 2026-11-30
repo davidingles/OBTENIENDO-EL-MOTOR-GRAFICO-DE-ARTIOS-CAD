@@ -4662,6 +4662,7 @@
     vectorTool = 'select';
     lastUsedVectorTool = null;
     vectorSelection = null;
+    lastSelectedAnchor = null;
     vectorDraft = null;
     vectorHistory = [];
     vectorRedo = [];
@@ -5658,9 +5659,20 @@
   let mirrorAxisOrientation = 'v';
   let selectBoxMode = false;
   let selectSameColor = false;
+  let lastSelectedAnchor = null;
   let activeStrokeColor = '#009ee3';
   function getSegmentEffectiveColor(seg, kind) {
     return String(seg?.strokeColor || (kind === 'fold' ? '#e5007d' : '#009ee3')).toLowerCase();
+  }
+  function getSelectionGlowColor(entries) {
+    const colors = new Set();
+    for (const item of entries) {
+      if (!item || !item.s) continue;
+      colors.add(getSegmentEffectiveColor(item.s, item.kind));
+    }
+    if (colors.size === 1) return [...colors][0];
+    if (colors.size > 1) return '#ffffff';
+    return '#00e5ff';
   }
   function buildMultiSelectionFromItems(items) {
     if (!Array.isArray(items) || !items.length) return null;
@@ -6699,6 +6711,75 @@
           return { type: 'line', kind: nr.kind || 'cut', index: nr.index };
         })();
 
+        // A. Ctrl + clic: añadir o deseleccionar el trazo más cercano al cursor
+        if ((e.ctrlKey || e.metaKey) && nearestHit?.type === 'line') {
+          const existing = [];
+          if (vectorSelection?.type === 'multi' && Array.isArray(vectorSelection.items)) {
+            for (const it of vectorSelection.items) {
+              const s = VectorCAD.get(state.dieline, it);
+              if (s) existing.push({ s, kind: it.kind || 'cut', index: it.index });
+            }
+          } else if (vectorSelection?.type === 'line') {
+            const prevSeg = VectorCAD.get(state.dieline, vectorSelection);
+            if (prevSeg) existing.push({ s: prevSeg, kind: vectorSelection.kind || 'cut', index: vectorSelection.index });
+          }
+          const alreadyIdx = existing.findIndex(it => it.kind === nearestHit.kind && it.index === nearestHit.index);
+          if (alreadyIdx >= 0) {
+            existing.splice(alreadyIdx, 1);
+            if (existing.length === 0) {
+              vectorSelection = null;
+              lastSelectedAnchor = null;
+            } else if (existing.length === 1) {
+              vectorSelection = { type: 'line', kind: existing[0].kind, index: existing[0].index };
+              lastSelectedAnchor = vectorSelection;
+            } else {
+              vectorSelection = buildMultiSelectionFromItems(existing);
+            }
+            vectorRefreshControls();
+            vectorMessage(`Trazo deseleccionado (${existing.length} seleccionados).`);
+            return;
+          }
+          const newSeg = VectorCAD.get(state.dieline, nearestHit);
+          if (newSeg) existing.push({ s: newSeg, kind: nearestHit.kind, index: nearestHit.index });
+          lastSelectedAnchor = nearestHit;
+          vectorSelection = existing.length === 1
+            ? { type: 'line', kind: existing[0].kind, index: existing[0].index }
+            : buildMultiSelectionFromItems(existing);
+          vectorRefreshControls();
+          vectorMessage(`${existing.length} trazo(s) seleccionados (Ctrl + clic).`);
+          return;
+        }
+
+        // B. Shift + clic: seleccionar todos los vectores concatenados desde el primer vector seleccionado hasta el último
+        if (e.shiftKey && nearestHit?.type === 'line') {
+          const startRef = lastSelectedAnchor?.type === 'line'
+            ? lastSelectedAnchor
+            : (vectorSelection?.type === 'line'
+              ? vectorSelection
+              : (vectorSelection?.type === 'multi' && vectorSelection.items?.length
+                ? { type: 'line', kind: vectorSelection.items[0].kind || 'cut', index: vectorSelection.items[0].index }
+                : null));
+          if (startRef) {
+            const pathRes = VectorCAD.selectShortestConnectedPath(state.dieline, startRef, nearestHit);
+            if (pathRes.items.length > 0) {
+              vectorSelection = { type: 'multi', box: pathRes.box, items: pathRes.items };
+              lastSelectedAnchor = nearestHit;
+              vectorRefreshControls();
+              vectorMessage(`${pathRes.items.length} vectores concatenados seleccionados (Shift + clic).`);
+              return;
+            }
+          }
+        }
+
+        // C. Clic simple: el 1er clic selecciona, el 2º clic deselecciona
+        if (vectorSelection) {
+          vectorSelection = null;
+          lastSelectedAnchor = null;
+          vectorRefreshControls();
+          vectorMessage('Selección limpiada.');
+          return;
+        }
+
         // Si 'Mismo color de trazo' está activo, seleccionar todos los trazos del mismo color
         if (selectSameColor && nearestHit?.type === 'line') {
           const seg = VectorCAD.get(state.dieline, nearestHit);
@@ -6707,6 +6788,7 @@
             const matching = findSegmentsByColor(state.dieline, col);
             if (matching.length > 0) {
               vectorSelection = buildMultiSelectionFromItems(matching);
+              lastSelectedAnchor = nearestHit;
               vectorRefreshControls();
               vectorMessage(`${matching.length} trazos con el mismo color seleccionados.`);
               return;
@@ -6714,29 +6796,8 @@
           }
         }
 
-        // Con Shift: acumular los siguientes trazos más cercanos al cursor
-        if (e.shiftKey && nearestHit?.type === 'line') {
-          const existing = [];
-          if (vectorSelection?.type === 'multi' && Array.isArray(vectorSelection.items)) {
-            existing.push(...vectorSelection.items);
-          } else if (vectorSelection?.type === 'line') {
-            const prevSeg = VectorCAD.get(state.dieline, vectorSelection);
-            if (prevSeg) existing.push({ s: prevSeg, kind: vectorSelection.kind || 'cut', index: vectorSelection.index });
-          }
-          const alreadyIdx = existing.findIndex(it => it.kind === nearestHit.kind && it.index === nearestHit.index);
-          if (alreadyIdx < 0) {
-            const newSeg = VectorCAD.get(state.dieline, nearestHit);
-            if (newSeg) existing.push({ s: newSeg, kind: nearestHit.kind, index: nearestHit.index });
-          }
-          if (existing.length > 1) {
-            vectorSelection = buildMultiSelectionFromItems(existing);
-            vectorRefreshControls();
-            vectorMessage(`${existing.length} trazos seleccionados (Shift + clic).`);
-            return;
-          }
-        }
-
         vectorSelection = foundHole || nearestHit || guideHit;
+        lastSelectedAnchor = vectorSelection?.type === 'line' ? vectorSelection : null;
         vectorRefreshControls();
         return;
       }
@@ -6808,31 +6869,37 @@
       ctx.restore();
     }
 
-    // B. Highlight multi-segment or single-line selection with cyan glow (igual que la selección por rectángulo)
+    // B. Highlight multi-segment or single-line selection with dynamic color glow (mismo color del vector, o blanco si hay varios colores)
     if (vectorSelection?.type === 'multi' && vectorSelection?.items?.length) {
-      ctx.save();
-      ctx.strokeStyle = '#00e5ff';
-      ctx.lineWidth = 2.8 * dpr;
-      ctx.shadowColor = 'rgba(0, 229, 255, 0.7)';
-      ctx.shadowBlur = 8 * dpr;
-      for (const item of vectorSelection.items) {
+      const liveEntries = vectorSelection.items.map(item => {
         const seg = (item.kind === 'fold' ? state.dieline.foldSegments : state.dieline.cutSegments)[item.index];
-        if (seg) {
+        return seg ? { s: seg, kind: item.kind || 'cut' } : null;
+      }).filter(Boolean);
+      if (liveEntries.length) {
+        const glowColor = getSelectionGlowColor(liveEntries);
+        ctx.save();
+        ctx.strokeStyle = glowColor;
+        ctx.lineWidth = 3 * dpr;
+        ctx.shadowColor = glowColor;
+        ctx.shadowBlur = 10 * dpr;
+        for (const { s: seg } of liveEntries) {
           ctx.beginPath();
           ctx.moveTo(tf.toScreenX(seg.x1), tf.toScreenY(seg.y1));
           ctx.lineTo(tf.toScreenX(seg.x2), tf.toScreenY(seg.y2));
           ctx.stroke();
         }
+        ctx.restore();
       }
-      ctx.restore();
     } else if (vectorSelection?.type === 'line') {
       const segs = VectorCAD.getReferenceSegments(state.dieline, vectorSelection);
       if (segs.length) {
+        const kind = vectorSelection.kind || 'cut';
+        const glowColor = getSelectionGlowColor(segs.map(s => ({ s, kind })));
         ctx.save();
-        ctx.strokeStyle = '#00e5ff';
-        ctx.lineWidth = 2.8 * dpr;
-        ctx.shadowColor = 'rgba(0, 229, 255, 0.75)';
-        ctx.shadowBlur = 8 * dpr;
+        ctx.strokeStyle = glowColor;
+        ctx.lineWidth = 3 * dpr;
+        ctx.shadowColor = glowColor;
+        ctx.shadowBlur = 10 * dpr;
         for (const seg of segs) {
           ctx.beginPath();
           ctx.moveTo(tf.toScreenX(seg.x1), tf.toScreenY(seg.y1));
@@ -7890,6 +7957,7 @@
       vectorDraft = null;
       penDrag = null;
       vectorSelection = null;
+      lastSelectedAnchor = null;
       boxSelect = null;
       boxSelectCandidate = null;
       resetVectorToolInputs();

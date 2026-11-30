@@ -585,6 +585,63 @@
     return {items,box:items.length?{minX,maxX,minY,maxY}:null};
   }
 
+  function selectShortestConnectedPath(model,startRef,endRef,tolerance=0.5){
+    if(!model||!startRef||!endRef||startRef.type==='guide'||endRef.type==='guide')return {items:[],box:null};
+    const all=[];
+    for(const kind of ['cut','fold']){
+      (list(model,kind)||[]).forEach((s,index)=>all.push({s,kind,index}));
+    }
+    const startIdx=all.findIndex(item=>item.kind===(startRef.kind||'cut')&&item.index===startRef.index);
+    const endIdx=all.findIndex(item=>item.kind===(endRef.kind||'cut')&&item.index===endRef.index);
+    if(startIdx<0||endIdx<0)return {items:[],box:null};
+    if(startIdx===endIdx)return selectConnectedChain(model,startRef,tolerance);
+
+    const tol=Math.max(0.05,Number(tolerance)||0.5);
+    const ptsTouch=(x1,y1,x2,y2)=>Math.hypot(x1-x2,y1-y2)<=tol;
+    const connected=(u,v)=>{
+      return ptsTouch(u.s.x1,u.s.y1,v.s.x1,v.s.y1)
+        || ptsTouch(u.s.x1,u.s.y1,v.s.x2,v.s.y2)
+        || ptsTouch(u.s.x2,u.s.y2,v.s.x1,v.s.y1)
+        || ptsTouch(u.s.x2,u.s.y2,v.s.x2,v.s.y2);
+    };
+
+    const parent=new Map([[startIdx,-1]]);
+    const queue=[startIdx];
+    let found=false;
+    while(queue.length){
+      const cur=queue.shift();
+      if(cur===endIdx){found=true;break;}
+      for(let i=0;i<all.length;i++){
+        if(parent.has(i))continue;
+        if(connected(all[cur],all[i])){
+          parent.set(i,cur);
+          queue.push(i);
+        }
+      }
+    }
+
+    let indices;
+    if(found){
+      indices=[];
+      let cur=endIdx;
+      while(cur!==-1){
+        indices.push(cur);
+        cur=parent.get(cur);
+      }
+      indices.reverse();
+    }else{
+      indices=[startIdx,endIdx];
+    }
+
+    const items=indices.map(i=>all[i]);
+    let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity;
+    for(const {s} of items){
+      minX=Math.min(minX,s.x1,s.x2);maxX=Math.max(maxX,s.x1,s.x2);
+      minY=Math.min(minY,s.y1,s.y2);maxY=Math.max(maxY,s.y1,s.y2);
+    }
+    return {items,box:items.length?{minX,maxX,minY,maxY}:null,connected:found};
+  }
+
   function groupSegments(model,selectedItems){
     if(!Array.isArray(selectedItems)||selectedItems.length<2)throw Error('Selecciona al menos 2 trazos para agrupar.');
     const m=normalize(model);
@@ -1214,5 +1271,5 @@
     }
     return engine.enforceFlapLengthLimit(m);
   }
-  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,findNearestReference,parallelDistanceToPoint,parallelEntityPreview,addParallelEntity,parallelGuideParams,addParallelGuide,evalCubicBezier,sampleBezierPathPoints,upsertBezierPath,hitBezierControl,getReferenceSegments,moveReference,copyReference,eraseSegmentSpan,selectConnectedChain,groupSegments,ungroupSegments,setStrokeColor,setSegmentsColor,clearStrokeColors,mirrorSegments,deleteGuide,clearGuides,collide,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
+  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,findNearestReference,parallelDistanceToPoint,parallelEntityPreview,addParallelEntity,parallelGuideParams,addParallelGuide,evalCubicBezier,sampleBezierPathPoints,upsertBezierPath,hitBezierControl,getReferenceSegments,moveReference,copyReference,eraseSegmentSpan,selectConnectedChain,selectShortestConnectedPath,groupSegments,ungroupSegments,setStrokeColor,setSegmentsColor,clearStrokeColors,mirrorSegments,deleteGuide,clearGuides,collide,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
 });
