@@ -958,13 +958,17 @@
           <!-- Campos de Paralelo -->
           <div id="vector-modal-parallel-fields" class="vector-modal-fields" hidden>
             <label>Distancia (mm)
-              <input id="vector-parallel-dist" type="text" inputmode="decimal" placeholder="Ej: 15">
+              <input id="vector-parallel-dist" type="text" inputmode="decimal" placeholder="Libre">
+            </label>
+            <label class="vector-checkbox-label">
+              <input id="vector-parallel-repeat" type="checkbox">
+              <span>Repetir distancia</span>
             </label>
             <span id="vector-parallel-locked-badge" class="vector-parallel-locked-badge hidden"></span>
             <div class="vector-modal-actions">
               <button id="vector-btn-apply-parallel" type="button" class="btn-primary-blue">Aplicar</button>
             </div>
-            <p class="vector-modal-hint">Haz clic junto a la línea/guía más próxima, escribe la distancia y pulsa <strong>Enter</strong>. <strong>Ctrl+Shift+S</strong>: fijar distancia para repetir.</p>
+            <p class="vector-modal-hint">1er clic: elegir vector · 2º clic: colocar paralelo (o <strong>Espacio</strong> para escribir distancia). <strong>Ctrl+Shift+S</strong>: activar/desactivar Repetir distancia.</p>
           </div>
 
           <!-- Campos de Chaflán / Radio -->

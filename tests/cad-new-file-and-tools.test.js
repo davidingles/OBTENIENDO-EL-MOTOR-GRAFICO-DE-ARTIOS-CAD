@@ -37,6 +37,7 @@ test('HTML incluye herramientas Rectángulo y Guía, modal horizontal inferior y
   assert.match(html, /id="vector-tool-guide"[\s\S]*?id="vector-tool-parallel"[^>]*>.*Paralelo/);
   assert.match(html, /id="vector-modal-parallel-fields"/);
   assert.match(html, /id="vector-parallel-dist"/);
+  assert.match(html, /id="vector-parallel-repeat"[\s\S]*?Repetir distancia/);
   assert.match(html, /id="vector-modal-esc"[^>]*>Esc</);
   assert.match(html, /id="btn-vicente-mode"[\s\S]*?id="btn-app-reset"/);
   assert.match(css, /body\.vicente-focus-mode\s+#drawer-panel,\s*body\.vicente-focus-mode\s+\.right-floating-container\s*\{[\s\S]*display:\s*none\s*!important;/);
@@ -125,24 +126,41 @@ test('VectorCAD guías con ángulo: añadir, detectar e imantar a guía inclinad
   assert.ok(Math.abs(snapInter.y - (-100)) < 0.01);
 });
 
-test('VectorCAD Paralelo: encuentra la línea/guía más próxima y crea una guía paralela al lado del clic', () => {
+test('VectorCAD Paralelo: crea el mismo tipo de entidad (línea->línea, guía->guía, círculo->círculo)', () => {
   let m = blankModel();
   m = VectorCAD.addLine(m, { x: 0, y: 0 }, { x: 200, y: 0 }, 'cut');
   m = VectorCAD.addGuide(m, 'v', 50);
+  m = VectorCAD.circle(m, { x: 300, y: 100 }, 30, 'cut');
 
-  // Clic cerca del segmento horizontal (y=10 -> lado +Y)
-  const refH = VectorCAD.findNearestReference(m, { x: 120, y: 10 });
-  assert.equal(refH.type, 'segment');
-  m = VectorCAD.addParallelGuide(m, refH, { x: 120, y: 10 }, 25);
-  const lastH = m.guides[m.guides.length - 1];
-  assert.equal(lastH.orientation, 'h');
-  assert.equal(lastH.pos, 25);
+  // 1. Paralelo a una línea -> crea otra línea paralela del mismo tipo
+  const refLine = VectorCAD.findNearestReference(m, { x: 120, y: 10 });
+  assert.equal(refLine.type, 'segment');
+  const resLine = VectorCAD.addParallelEntity(m, refLine, { x: 120, y: 10 }, 25);
+  assert.equal(resLine.entityType, 'segment');
+  m = resLine.model;
+  const addedSeg = m.cutSegments[m.cutSegments.length - 1];
+  assert.ok(Math.abs(addedSeg.y1 - 25) < 0.01 && Math.abs(addedSeg.y2 - 25) < 0.01);
 
-  // Clic cerca de la guía vertical x=50 (x=42 -> lado izquierdo -X)
-  const refV = VectorCAD.findNearestReference(m, { x: 42, y: 80 });
-  assert.equal(refV.type, 'guide');
-  m = VectorCAD.addParallelGuide(m, refV, { x: 42, y: 80 }, 15);
-  const lastV = m.guides[m.guides.length - 1];
-  assert.equal(lastV.orientation, 'v');
-  assert.equal(lastV.pos, 35);
+  // 2. Paralelo a una guía -> crea otra guía paralela
+  const refGuide = VectorCAD.findNearestReference(m, { x: 42, y: 80 });
+  assert.equal(refGuide.type, 'guide');
+  const resGuide = VectorCAD.addParallelEntity(m, refGuide, { x: 42, y: 80 }, 15);
+  assert.equal(resGuide.entityType, 'guide');
+  m = resGuide.model;
+  const addedGuide = m.guides[m.guides.length - 1];
+  assert.equal(addedGuide.orientation, 'v');
+  assert.equal(addedGuide.pos, 35);
+
+  // 3. Paralelo a un círculo hacia fuera -> crea otro círculo concéntrico con R + d
+  const refCircle = VectorCAD.findNearestReference(m, { x: 332, y: 100 });
+  assert.equal(refCircle.type, 'circle');
+  assert.ok(Math.abs(refCircle.radius - 30) < 0.1);
+  const segCountBefore = m.cutSegments.length;
+  const resCircle = VectorCAD.addParallelEntity(m, refCircle, { x: 345, y: 100 }, 10);
+  assert.equal(resCircle.entityType, 'circle');
+  m = resCircle.model;
+  assert.ok(m.cutSegments.length > segCountBefore + 20);
+  const outerRef = VectorCAD.findNearestReference(m, { x: 340, y: 100 });
+  assert.equal(outerRef.type, 'circle');
+  assert.ok(Math.abs(outerRef.radius - 40) < 0.1);
 });

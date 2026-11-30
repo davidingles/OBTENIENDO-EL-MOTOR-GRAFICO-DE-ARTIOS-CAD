@@ -138,6 +138,18 @@
     return found;
   }
 
+  function detectCircleGroup(model,kind,seg){
+    if(!seg||!seg.vectorGroup||!/^circle-/i.test(String(seg.vectorGroup)))return null;
+    const segs=(list(model,kind)||[]).filter(s=>s.vectorGroup===seg.vectorGroup);
+    if(segs.length<8)return null;
+    let sx=0,sy=0;
+    for(const s of segs){sx+=s.x1;sy+=s.y1;}
+    const cx=sx/segs.length,cy=sy/segs.length;
+    const r=segs.reduce((sum,s)=>sum+Math.hypot(s.x1-cx,s.y1-cy),0)/segs.length;
+    if(!(r>0.05))return null;
+    return {cx,cy,radius:r,group:seg.vectorGroup};
+  }
+
   function findNearestReference(model,p){
     let best=Infinity,found=null;
     for(const kind of ['cut','fold']){
@@ -151,13 +163,22 @@
         const d=Math.hypot(p.x-px,p.y-py);
         if(d<best){
           best=d;
-          const len=Math.sqrt(lenSq);
-          found={
-            type:'segment',kind,index,segment:s,
-            p0:{x:s.x1,y:s.y1},
-            v:{x:dx/len,y:dy/len},
-            dist:d
-          };
+          const circ=detectCircleGroup(model,kind,s);
+          if(circ){
+            found={
+              type:'circle',kind,index,segment:s,
+              cx:circ.cx,cy:circ.cy,radius:circ.radius,group:circ.group,
+              dist:Math.abs(Math.hypot(p.x-circ.cx,p.y-circ.cy)-circ.radius)
+            };
+          }else{
+            const len=Math.sqrt(lenSq);
+            found={
+              type:'segment',kind,index,segment:s,
+              p0:{x:s.x1,y:s.y1},
+              v:{x:dx/len,y:dy/len},
+              dist:d
+            };
+          }
         }
       }
     }
@@ -178,28 +199,68 @@
     return found;
   }
 
-  function parallelGuideParams(ref,clickPoint,dist){
-    const dVal=Number(dist);
-    if(!ref||!ref.v||!Number.isFinite(dVal)||dVal<=0)throw Error('Indica una distancia positiva en milímetros.');
+  function parallelDistanceToPoint(ref,pt){
+    if(!ref||!pt)return 0;
+    if(ref.type==='circle'){
+      return Math.abs(Math.hypot(pt.x-ref.cx,pt.y-ref.cy)-ref.radius);
+    }
     const nx=-ref.v.y,ny=ref.v.x;
-    const signed=(clickPoint.x-ref.p0.x)*nx+(clickPoint.y-ref.p0.y)*ny;
+    return Math.abs((pt.x-ref.p0.x)*nx+(pt.y-ref.p0.y)*ny);
+  }
+
+  function parallelEntityPreview(ref,targetPoint,dist){
+    const dVal=Number(dist);
+    if(!ref||!Number.isFinite(dVal)||dVal<=0)throw Error('Indica una distancia positiva en milímetros.');
+    if(ref.type==='circle'){
+      const dCenter=Math.hypot(targetPoint.x-ref.cx,targetPoint.y-ref.cy);
+      const side=dCenter>=ref.radius?1:-1;
+      const newRadius=ref.radius+side*dVal;
+      if(newRadius<0.1)throw Error('El radio resultante del círculo paralelo debe ser mayor que 0,1 mm.');
+      return {type:'circle',cx:ref.cx,cy:ref.cy,radius:newRadius,kind:ref.kind||'cut',dist:dVal,side};
+    }
+    const nx=-ref.v.y,ny=ref.v.x;
+    const signed=(targetPoint.x-ref.p0.x)*nx+(targetPoint.y-ref.p0.y)*ny;
     const side=signed>=0?1:-1;
+    if(ref.type==='segment'&&ref.segment){
+      const s=ref.segment;
+      const ox=nx*side*dVal,oy=ny*side*dVal;
+      return {
+        type:'segment',kind:ref.kind||'cut',dist:dVal,side,
+        p1:{x:s.x1+ox,y:s.y1+oy},
+        p2:{x:s.x2+ox,y:s.y2+oy}
+      };
+    }
     const pOffset={x:ref.p0.x+nx*side*dVal,y:ref.p0.y+ny*side*dVal};
     if(Math.abs(ref.v.y)<1e-6){
-      return {orientation:'h',pos:+pOffset.y.toFixed(3),pOffset,v:ref.v,side};
+      return {type:'guide',orientation:'h',pos:+pOffset.y.toFixed(3),pOffset,v:ref.v,dist:dVal,side};
     }
     if(Math.abs(ref.v.x)<1e-6){
-      return {orientation:'v',pos:+pOffset.x.toFixed(3),pOffset,v:ref.v,side};
+      return {type:'guide',orientation:'v',pos:+pOffset.x.toFixed(3),pOffset,v:ref.v,dist:dVal,side};
     }
     const angleDeg=+(Math.atan2(-ref.v.y,ref.v.x)*180/Math.PI).toFixed(3);
-    return {orientation:'a',x:+pOffset.x.toFixed(3),y:+pOffset.y.toFixed(3),angleDeg,pOffset,v:ref.v,side};
+    return {type:'guide',orientation:'a',x:+pOffset.x.toFixed(3),y:+pOffset.y.toFixed(3),angleDeg,pOffset,v:ref.v,dist:dVal,side};
+  }
+
+  function addParallelEntity(model,ref,targetPoint,dist){
+    const spec=parallelEntityPreview(ref,targetPoint,dist);
+    if(spec.type==='circle'){
+      return {model:circle(model,{x:spec.cx,y:spec.cy},spec.radius,spec.kind),entityType:'circle',dist:spec.dist};
+    }
+    if(spec.type==='segment'){
+      return {model:addLine(model,spec.p1,spec.p2,spec.kind),entityType:'segment',dist:spec.dist};
+    }
+    const next=spec.orientation==='h'
+      ? addGuide(model,'h',spec.pos)
+      : (spec.orientation==='v'?addGuide(model,'v',spec.pos):addGuide(model,'a',{x:spec.x,y:spec.y},spec.angleDeg));
+    return {model:next,entityType:'guide',dist:spec.dist};
+  }
+
+  function parallelGuideParams(ref,clickPoint,dist){
+    return parallelEntityPreview(ref,clickPoint,dist);
   }
 
   function addParallelGuide(model,ref,clickPoint,dist){
-    const params=parallelGuideParams(ref,clickPoint,dist);
-    if(params.orientation==='h')return addGuide(model,'h',params.pos);
-    if(params.orientation==='v')return addGuide(model,'v',params.pos);
-    return addGuide(model,'a',{x:params.x,y:params.y},params.angleDeg);
+    return addParallelEntity(model,ref,clickPoint,dist).model;
   }
 
   function deleteGuide(model,id){
@@ -667,5 +728,5 @@
     }
     return engine.enforceFlapLengthLimit(m);
   }
-  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,findNearestReference,parallelGuideParams,addParallelGuide,deleteGuide,clearGuides,collide,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
+  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,findNearestReference,parallelDistanceToPoint,parallelEntityPreview,addParallelEntity,parallelGuideParams,addParallelGuide,deleteGuide,clearGuides,collide,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
 });
