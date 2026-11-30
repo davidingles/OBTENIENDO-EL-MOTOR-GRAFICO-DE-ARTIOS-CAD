@@ -763,6 +763,7 @@
 
           <div class="vector-tools" role="group" aria-label="Herramientas de vectores">
             <button id="vector-tool-select" type="button" class="active">↖ Seleccionar</button>
+            <button id="vector-tool-move" type="button" title="Mover el vector más cercano (atajo G sobre el canvas)">✥ Mover</button>
             <button id="vector-tool-dimension" type="button">📏 Acotar</button>
             <button id="vector-tool-line" type="button">╱ Línea</button>
             <button id="vector-tool-pen" type="button" title="Pluma Bézier: clic para vértice, clic y arrastrar para manejadores de curva">✒ Pluma</button>
@@ -988,6 +989,17 @@
               <button id="vector-btn-fill-clear" type="button" class="btn-danger-outline">Borrar rellenos</button>
             </div>
             <p class="vector-modal-hint">Haz clic dentro de cualquier figura cerrada para rellenarla. <strong>Alt+clic</strong> quita el relleno de esa zona.</p>
+          </div>
+
+          <!-- Campos de Mover (atajo G sobre el canvas) -->
+          <div id="vector-modal-move-fields" class="vector-modal-fields" hidden>
+            <label>Distancia (mm)
+              <input id="vector-move-dist" type="text" inputmode="decimal" placeholder="Libre">
+            </label>
+            <div class="vector-modal-actions">
+              <button id="vector-btn-apply-move" type="button" class="btn-primary-blue">Mover</button>
+            </div>
+            <p class="vector-modal-hint">Atajo <strong>G</strong> sobre el canvas agarra el vector más cercano. Clic: deposita libre · Escribir cifra + <strong>Enter</strong>: mueve esa distancia ortogonalmente hacia donde apunta el ratón.</p>
           </div>
 
           <!-- Campos de Paralelo -->

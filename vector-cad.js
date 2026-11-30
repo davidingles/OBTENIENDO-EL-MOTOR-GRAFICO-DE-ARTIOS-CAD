@@ -32,19 +32,28 @@
   function snap(model,p,tolerance){
     let result=p,best=tolerance,snapType=null;
     const all=[...model.cutSegments,...model.foldSegments];
-    // 1. Endpoints (highest priority)
+    // 1. Endpoints (highest priority: segment endpoints + Bézier anchor nodes)
     for(const s of all){
       for(const q of [a(s),b(s)]){
         const d=distance(p,q);
         if(d<best){best=d;result=q;snapType='endpoint';}
       }
     }
-    // 2. Midpoints (second priority)
-    let midBest=Math.min(best,tolerance*0.85);
-    for(const s of all){
-      const mid={x:(s.x1+s.x2)/2,y:(s.y1+s.y2)/2};
-      const d=distance(p,mid);
-      if(d<midBest){midBest=d;best=d;result=mid;snapType='midpoint';}
+    const bezierPaths=Array.isArray(model.bezierPaths)?model.bezierPaths:[];
+    for(const bp of bezierPaths){
+      for(const n of (bp.nodes||[])){
+        const d=distance(p,n);
+        if(d<best){best=d;result={x:n.x,y:n.y};snapType='endpoint';}
+      }
+    }
+    // 2. Midpoints (second priority, only when no endpoint is within tolerance)
+    if(!snapType){
+      let midBest=tolerance*0.85;
+      for(const s of all){
+        const mid={x:(s.x1+s.x2)/2,y:(s.y1+s.y2)/2};
+        const d=distance(p,mid);
+        if(d<midBest){midBest=d;best=d;result=mid;snapType='midpoint';}
+      }
     }
     // 3. Guide intersections (any two non-parallel guides)
     const guides=Array.isArray(model.guides)?model.guides:[];
@@ -355,6 +364,60 @@
       }
     }
     return found;
+  }
+
+  function getReferenceSegments(model,ref){
+    if(!model||!ref||ref.type==='guide')return [];
+    const segs=list(model,ref.kind||'cut')||[];
+    if(ref.type==='circle'&&ref.group){
+      return segs.filter(s=>s.vectorGroup===ref.group);
+    }
+    const s=segs[ref.index];
+    if(!s)return [];
+    if(s.vectorGroup){
+      return segs.filter(t=>t.vectorGroup===s.vectorGroup);
+    }
+    return [s];
+  }
+
+  function moveReference(model,ref,dx,dy){
+    if(!ref)throw Error('No hay ningún vector seleccionado para mover.');
+    if(!Number.isFinite(dx)||!Number.isFinite(dy))throw Error('Desplazamiento no válido.');
+    const m=normalize(model);
+    if(ref.type==='guide'){
+      const g=(m.guides||[]).find(item=>item.id===ref.id);
+      if(!g)throw Error('No se encontró la guía a mover.');
+      if(g.orientation==='h')g.pos=+(g.pos+dy).toFixed(3);
+      else if(g.orientation==='v')g.pos=+(g.pos+dx).toFixed(3);
+      else{g.x=+(g.x+dx).toFixed(3);g.y=+(g.y+dy).toFixed(3);}
+      return {model:m,entityType:'guide'};
+    }
+    const segs=list(m,ref.kind||'cut')||[];
+    const group=(ref.type==='circle'&&ref.group)||segs[ref.index]?.vectorGroup||null;
+    if(group){
+      for(const kind of ['cut','fold']){
+        for(const s of (list(m,kind)||[])){
+          if(s.vectorGroup===group){
+            s.x1+=dx;s.y1+=dy;s.x2+=dx;s.y2+=dy;
+          }
+        }
+      }
+      if(Array.isArray(m.bezierPaths)){
+        const bp=m.bezierPaths.find(p=>p.id===group);
+        if(bp&&Array.isArray(bp.nodes)){
+          for(const n of bp.nodes){
+            n.x=+(n.x+dx).toFixed(3);n.y=+(n.y+dy).toFixed(3);
+            if(n.handleIn){n.handleIn.x=+(n.handleIn.x+dx).toFixed(3);n.handleIn.y=+(n.handleIn.y+dy).toFixed(3);}
+            if(n.handleOut){n.handleOut.x=+(n.handleOut.x+dx).toFixed(3);n.handleOut.y=+(n.handleOut.y+dy).toFixed(3);}
+          }
+        }
+      }
+      return {model:m,entityType:ref.type==='circle'?'circle':'group'};
+    }
+    const s=segs[ref.index];
+    if(!s)throw Error('No se encontró el trazo a mover.');
+    s.x1+=dx;s.y1+=dy;s.x2+=dx;s.y2+=dy;
+    return {model:m,entityType:'segment'};
   }
 
   function deleteGuide(model,id){
@@ -824,5 +887,5 @@
     }
     return engine.enforceFlapLengthLimit(m);
   }
-  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,findNearestReference,parallelDistanceToPoint,parallelEntityPreview,addParallelEntity,parallelGuideParams,addParallelGuide,evalCubicBezier,sampleBezierPathPoints,upsertBezierPath,hitBezierControl,deleteGuide,clearGuides,collide,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
+  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,findNearestReference,parallelDistanceToPoint,parallelEntityPreview,addParallelEntity,parallelGuideParams,addParallelGuide,evalCubicBezier,sampleBezierPathPoints,upsertBezierPath,hitBezierControl,getReferenceSegments,moveReference,deleteGuide,clearGuides,collide,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
 });

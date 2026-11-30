@@ -2672,10 +2672,12 @@
           const node = path?.nodes?.[penDrag.nodeIndex];
           if (path && node) {
             if (penDrag.part === 'anchor') {
-              const dx = cur.x - node.x, dy = cur.y - node.y;
-              node.x = cur.x; node.y = cur.y;
+              const snappedAnchor = vectorWorldPoint(e, canvas, true);
+              const dx = snappedAnchor.x - node.x, dy = snappedAnchor.y - node.y;
+              node.x = snappedAnchor.x; node.y = snappedAnchor.y;
               if (node.handleIn) { node.handleIn.x += dx; node.handleIn.y += dy; }
               if (node.handleOut) { node.handleOut.x += dx; node.handleOut.y += dy; }
+              vectorPointer = snappedAnchor;
             } else if (penDrag.part === 'handleOut') {
               node.handleOut = { x: cur.x, y: cur.y };
               if (!e.altKey && node.handleIn) {
@@ -5727,6 +5729,7 @@
       'vector-handle-radius',
       'vector-guide-angle',
       'vector-parallel-dist',
+      'vector-move-dist',
       'vector-scale-origin'
     ];
     for (const id of clearIds) {
@@ -5831,6 +5834,7 @@
     const handleFields = document.getElementById('vector-modal-handle-fields');
     const guideFields = document.getElementById('vector-modal-guide-fields');
     const parallelFields = document.getElementById('vector-modal-parallel-fields');
+    const moveFields = document.getElementById('vector-modal-move-fields');
     const cornerFields = document.getElementById('vector-modal-corner-fields');
     const genericFields = document.getElementById('vector-modal-generic-fields');
     const holeFields = document.getElementById('vector-modal-hole-fields');
@@ -5849,6 +5853,7 @@
         handleFields.hidden = true;
         if (guideFields) guideFields.hidden = true;
         if (parallelFields) parallelFields.hidden = true;
+        if (moveFields) moveFields.hidden = true;
         if (cornerFields) cornerFields.hidden = true;
         if (genericFields) genericFields.hidden = true;
         holeFields.hidden = true;
@@ -5885,6 +5890,10 @@
         modal.hidden = false;
         modalTitle.textContent = 'Guía infinita';
         if (guideFields) guideFields.hidden = false;
+      } else if (vectorTool === 'move') {
+        modal.hidden = false;
+        modalTitle.textContent = 'Mover (G)';
+        if (moveFields) moveFields.hidden = false;
       } else if (vectorTool === 'parallel') {
         modal.hidden = false;
         modalTitle.textContent = 'Paralelo';
@@ -5965,7 +5974,7 @@
   function vectorWorldPoint(e,canvas,snapping=false) {
     const rect=canvas.getBoundingClientRect(),ratio=canvas.width/rect.width,tf=get2DTransform(canvas,getCanvasBounds(state.dieline));
     const p={x:tf.toWorldX((e.clientX-rect.left)*ratio),y:tf.toWorldY((e.clientY-rect.top)*ratio)};
-    return snapping?VectorCAD.snap(state.dieline,p,8*ratio/tf.scale):p;
+    return snapping?VectorCAD.snap(state.dieline,p,12*ratio/tf.scale):p;
   }
   function zoom2D(factor,event) {
     if(!state.dieline)return;
@@ -5988,6 +5997,7 @@
     state.artworkEditing=false;artworkDrag=null;
     const help={
       select:'Selecciona trazos arrastrando un rectángulo o pulsa sobre una línea, guía o cota. Mayús: ortogonal. Supr: borrar.',
+      move:'Mover (G): pulsa G sobre el canvas o haz clic para agarrar el vector más cercano. Clic para depositar libre, o escribe una cifra + Enter para mover ortogonalmente.',
       dimension:'Acotar: pulsa el inicio y el final de la cota. Solo en línea recta ortogonal (X o Y) con imanes a vectores rectos.',
       line:'Pulsa el inicio y después el final de la línea (o indica longitud fija). Mayús: ortogonal.',
       pen:'Pluma Bézier: clic para vértice, clic y arrastrar para sacar manejadores de curva. Arrastra cualquier manejador visible para ajustarlo.',
@@ -6016,6 +6026,70 @@
     }
     vectorRefreshControls();
   }
+  function computeMoveDelta(origin, cursor, fixedDist) {
+    const rawDx = (cursor?.x ?? origin.x) - origin.x;
+    const rawDy = (cursor?.y ?? origin.y) - origin.y;
+    if (fixedDist !== null && fixedDist !== undefined && Number.isFinite(fixedDist) && fixedDist > 0) {
+      if (Math.abs(rawDx) >= Math.abs(rawDy)) {
+        return { dx: (rawDx >= 0 ? 1 : -1) * fixedDist, dy: 0, orthoAxis: 'x' };
+      }
+      return { dx: 0, dy: (rawDy >= 0 ? 1 : -1) * fixedDist, orthoAxis: 'y' };
+    }
+    return { dx: rawDx, dy: rawDy, orthoAxis: null };
+  }
+  function startMoveAtPoint(pt) {
+    if (!state.dieline || !pt) return false;
+    const ref = VectorCAD.findNearestReference(state.dieline, pt);
+    if (!ref) {
+      vectorMessage('No hay ningún vector o guía cerca para mover.');
+      return false;
+    }
+    vectorDraft = {
+      moveRef: ref,
+      origin: { x: pt.x, y: pt.y },
+      lastCursor: { x: pt.x, y: pt.y }
+    };
+    vectorPointer = pt;
+    const distInp = document.getElementById('vector-move-dist');
+    if (distInp) distInp.value = '';
+    vectorRefreshControls();
+    vectorMessage('Vector agarrado. Mueve el ratón y haz clic para depositarlo libre, o escribe una distancia + Enter (movimiento ortogonal).');
+    return true;
+  }
+  function applyActiveMove(clickPt = null) {
+    if (!state.dieline || !vectorDraft?.moveRef) return false;
+    const typedDist = parseOptionalPositive('vector-move-dist');
+    const cursor = clickPt || vectorDraft.lastCursor || vectorPointer || lastCanvas2DMouse;
+    const { dx, dy, orthoAxis } = computeMoveDelta(vectorDraft.origin, cursor, typedDist);
+    if (Math.hypot(dx, dy) < 1e-4) {
+      vectorDraft = null;
+      const distInp = document.getElementById('vector-move-dist');
+      if (distInp) distInp.value = '';
+      render2FDieline();
+      return false;
+    }
+    const res = VectorCAD.moveReference(state.dieline, vectorDraft.moveRef, dx, dy);
+    vectorDraft = null;
+    vectorSelection = null;
+    const distInp = document.getElementById('vector-move-dist');
+    if (distInp) {
+      distInp.value = '';
+      if (document.activeElement === distInp && typeof distInp.blur === 'function') distInp.blur();
+    }
+    if (res.entityType === 'guide') {
+      recordUndoState();
+      state.dieline = res.model;
+      markModelModified();
+      vectorRefreshControls();
+    } else {
+      commitVectorEdit(res.model);
+    }
+    vectorMessage(orthoAxis
+      ? `Vector desplazado ${Math.hypot(dx, dy).toFixed(1)} mm (${orthoAxis === 'x' ? 'horizontal' : 'vertical'}).`
+      : `Vector desplazado ΔX: ${dx.toFixed(1)} mm, ΔY: ${(-dy).toFixed(1)} mm.`);
+    return true;
+  }
+
   function vectorCanvasClick(e) {
     if(!state.dieline)return;
     const canvas=e.currentTarget;
@@ -6108,6 +6182,14 @@
         selectDimType(dimType);
         render2FDieline();
         vectorMessage(`Cota ${dimType} (${len.toFixed(1)} mm) trazada y actualizada en Medidas.`);
+        return;
+      }
+      if (vectorTool === 'move') {
+        if (!vectorDraft?.moveRef) {
+          startMoveAtPoint(raw);
+          return;
+        }
+        applyActiveMove(p);
         return;
       }
       if (vectorTool === 'fill') {
@@ -6609,6 +6691,68 @@
       return;
     }
 
+    // 1e. Move tool ghost preview (resalta el vector agarrado y muestra fantasma libre u ortogonal)
+    if (vectorTool === 'move') {
+      const hasGrabbed = Boolean(vectorDraft?.moveRef);
+      const ref = hasGrabbed ? vectorDraft.moveRef : VectorCAD.findNearestReference(state.dieline, vectorPointer);
+      if (ref) {
+        const diag = Math.hypot(ctx.canvas.width, ctx.canvas.height) + 200;
+        const segs = VectorCAD.getReferenceSegments(state.dieline, ref);
+        ctx.save();
+        // Resaltar vector original
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+        ctx.lineWidth = 2.2 * dpr;
+        ctx.beginPath();
+        if (ref.type === 'guide') {
+          const sx0 = tf.toScreenX(ref.p0.x), sy0 = tf.toScreenY(ref.p0.y);
+          ctx.moveTo(sx0 - ref.v.x * diag, sy0 - ref.v.y * diag);
+          ctx.lineTo(sx0 + ref.v.x * diag, sy0 + ref.v.y * diag);
+        } else {
+          for (const s of segs) {
+            ctx.moveTo(tf.toScreenX(s.x1), tf.toScreenY(s.y1));
+            ctx.lineTo(tf.toScreenX(s.x2), tf.toScreenY(s.y2));
+          }
+        }
+        ctx.stroke();
+
+        // Si ya está agarrado, dibujar el fantasma desplazado
+        if (hasGrabbed) {
+          const isEditingDist = document.activeElement?.id === 'vector-move-dist';
+          if (!isEditingDist && vectorPointer) {
+            vectorDraft.lastCursor = { x: vectorPointer.x, y: vectorPointer.y };
+          }
+          const typedDist = parseOptionalPositive('vector-move-dist');
+          const curPt = isEditingDist ? (vectorDraft.lastCursor || vectorPointer) : vectorPointer;
+          const { dx, dy, orthoAxis } = computeMoveDelta(vectorDraft.origin, curPt, typedDist);
+
+          ctx.strokeStyle = '#22c55e';
+          ctx.lineWidth = 1.8 * dpr;
+          ctx.setLineDash([6 * dpr, 4 * dpr]);
+          ctx.beginPath();
+          if (ref.type === 'guide') {
+            const sx0 = tf.toScreenX(ref.p0.x + dx), sy0 = tf.toScreenY(ref.p0.y + dy);
+            ctx.moveTo(sx0 - ref.v.x * diag, sy0 - ref.v.y * diag);
+            ctx.lineTo(sx0 + ref.v.x * diag, sy0 + ref.v.y * diag);
+          } else {
+            for (const s of segs) {
+              ctx.moveTo(tf.toScreenX(s.x1 + dx), tf.toScreenY(s.y1 + dy));
+              ctx.lineTo(tf.toScreenX(s.x2 + dx), tf.toScreenY(s.y2 + dy));
+            }
+          }
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = '#4ade80';
+          ctx.font = 11.5 * dpr + 'px sans-serif';
+          const label = orthoAxis
+            ? `${orthoAxis === 'x' ? '↔' : '↕'} ${Math.hypot(dx, dy).toFixed(1)} mm`
+            : `ΔX ${dx.toFixed(1)} · ΔY ${(-dy).toFixed(1)} mm`;
+          ctx.fillText(label, tf.toScreenX(vectorDraft.origin.x + dx) + 10 * dpr, tf.toScreenY(vectorDraft.origin.y + dy) - 8 * dpr);
+        }
+        ctx.restore();
+      }
+      return;
+    }
+
     // 2. Magnetic Snap Marker
     if (vectorPointer.snapped) {
       const sx = tf.toScreenX(vectorPointer.x), sy = tf.toScreenY(vectorPointer.y);
@@ -7102,13 +7246,26 @@
     if (toggleBtnEl) toggleBtnEl.onclick = () => toggle(!vectorEditing);
     const closeBtnEl = document.getElementById('vector-close');
     if (closeBtnEl) closeBtnEl.onclick = () => toggle(false);
-    for(const tool of ['select','dimension','line','pen','rect','circle','handle','fill','guide','parallel','extend','trim','chamfer','fillet','scale','erase','erase-partial']) {
+    for(const tool of ['select','move','dimension','line','pen','rect','circle','handle','fill','guide','parallel','extend','trim','chamfer','fillet','scale','erase','erase-partial']) {
       const btn = document.getElementById('vector-tool-'+tool);
       if (btn) btn.onclick = () => {
         if (!vectorEditing) toggle(true);
         setVectorTool(tool);
       };
     }
+
+    const moveDistInp = document.getElementById('vector-move-dist');
+    if (moveDistInp) {
+      moveDistInp.oninput = () => render2FDieline();
+      moveDistInp.onkeydown = (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          applyActiveMove();
+        }
+      };
+    }
+    const btnApplyMove = document.getElementById('vector-btn-apply-move');
+    if (btnApplyMove) btnApplyMove.onclick = () => applyActiveMove();
 
     const finishActivePenPath = (closeShape = false) => {
       if (vectorDraft?.penPath) {
@@ -7719,6 +7876,38 @@
             }
           }
           render2FDieline();
+          return;
+        }
+      }
+
+      // En Mover tras agarrar un vector: teclear directamente una cifra escribe en Distancia (mm) para movimiento ortogonal
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && vectorEditing && vectorTool === 'move' && vectorDraft?.moveRef && !isTypingInInput) {
+        if (/^[0-9.,]$/.test(e.key)) {
+          e.preventDefault();
+          const pt = vectorPointer || lastCanvas2DMouse;
+          if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+            vectorDraft.lastCursor = { x: pt.x, y: pt.y };
+          }
+          const distInp = document.getElementById('vector-move-dist');
+          if (distInp) {
+            distInp.value = e.key === ',' ? '.' : e.key;
+            distInp.focus();
+            if (typeof distInp.setSelectionRange === 'function') {
+              distInp.setSelectionRange(distInp.value.length, distInp.value.length);
+            }
+          }
+          render2FDieline();
+          return;
+        }
+      }
+
+      // Tecla G: activa herramienta Mover y agarra inmediatamente el vector más cercano cuando el cursor está sobre el canvas
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'g' || e.key === 'G') && !isTypingInInput) {
+        if (lastCanvas2DMouse.over && state.dieline) {
+          e.preventDefault();
+          if (!vectorEditing) toggle(true);
+          setVectorTool('move');
+          startMoveAtPoint({ x: lastCanvas2DMouse.x, y: lastCanvas2DMouse.y });
           return;
         }
       }

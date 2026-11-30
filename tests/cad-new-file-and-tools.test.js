@@ -34,6 +34,9 @@ test('HTML incluye herramientas Rectángulo y Guía, modal horizontal inferior y
   assert.match(html, /id="vector-guide-angle"/);
   assert.doesNotMatch(html, /id="vector-btn-add-guide"/);
   assert.match(html, /id="vector-line-len"[\s\S]*?id="vector-line-angle"/);
+  assert.match(html, /id="vector-tool-move"[^>]*>.*Mover/);
+  assert.match(html, /id="vector-modal-move-fields"/);
+  assert.match(html, /id="vector-move-dist"/);
   assert.match(html, /id="vector-tool-pen"[^>]*>.*Pluma/);
   assert.match(html, /id="vector-tool-fill"[^>]*>.*Fill/);
   assert.match(html, /id="vector-modal-pen-fields"/);
@@ -196,4 +199,46 @@ test('VectorCAD Pluma Bézier: crea curvas con manejadores, detecta manejadores 
   assert.equal(rebuilt.faces.length, 1);
   assert.equal(rebuilt.bezierPaths.length, 1);
   assert.equal(rebuilt.regionFills.length, 1);
+});
+
+test('VectorCAD Mover e imán a nodos Bézier: mueve líneas, guías y trazos Bézier con sus manejadores', () => {
+  let m = blankModel();
+  m = VectorCAD.addLine(m, { x: 0, y: 0 }, { x: 100, y: 0 }, 'cut');
+  m = VectorCAD.addGuide(m, 'h', 40);
+  m = VectorCAD.upsertBezierPath(m, {
+    id: 'pen-move-1',
+    kind: 'cut',
+    closed: false,
+    nodes: [
+      { x: 200, y: 50, handleIn: null, handleOut: { x: 230, y: 20 } },
+      { x: 280, y: 50, handleIn: { x: 250, y: 20 }, handleOut: null }
+    ]
+  }).model;
+
+  // Imán a nodo ancla de Bézier
+  const snapNode = VectorCAD.snap(m, { x: 202, y: 49 }, 8);
+  assert.equal(snapNode.snapped, true);
+  assert.equal(snapNode.snapType, 'endpoint');
+  assert.equal(snapNode.x, 200);
+  assert.equal(snapNode.y, 50);
+
+  // Mover línea libremente (+30, +15)
+  const refLine = VectorCAD.findNearestReference(m, { x: 50, y: 2 });
+  m = VectorCAD.moveReference(m, refLine, 30, 15).model;
+  assert.equal(m.cutSegments[0].x1, 30);
+  assert.equal(m.cutSegments[0].y1, 15);
+
+  // Mover guía horizontal (+0, +25) -> pos 65
+  const refGuide = VectorCAD.findNearestReference(m, { x: 10, y: 41 });
+  m = VectorCAD.moveReference(m, refGuide, 0, 25).model;
+  assert.equal(m.guides[0].pos, 65);
+
+  // Mover trazo Bézier (+10, -20) mueve tanto los segmentos como los nodos y manejadores
+  const refPen = VectorCAD.findNearestReference(m, { x: 205, y: 45 });
+  m = VectorCAD.moveReference(m, refPen, 10, -20).model;
+  const bp = m.bezierPaths.find(p => p.id === 'pen-move-1');
+  assert.equal(bp.nodes[0].x, 210);
+  assert.equal(bp.nodes[0].y, 30);
+  assert.equal(bp.nodes[0].handleOut.x, 240);
+  assert.equal(bp.nodes[0].handleOut.y, 0);
 });
