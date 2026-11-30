@@ -5638,6 +5638,7 @@
   let vectorEditing=false, vectorSelection=null;
   let vectorTool='select', lastUsedVectorTool=null, vectorDraft=null, vectorPointer=null, holeDrag=null, boxSelect=null, boxSelectCandidate=null, penDrag=null;
   let guideOrientation = 'h';
+  let activeStrokeColor = '#009ee3';
   let parallelLockedDist = null;
   let lastParallelDist = null;
   let moveCopyRepeatDist = null;
@@ -5774,6 +5775,12 @@
     const boxCopy = document.getElementById('vector-box-is-copy');
     if (boxCopy) boxCopy.checked = false;
     guideOrientation = 'h';
+    activeStrokeColor = '#009ee3';
+    if (typeof document.querySelectorAll === 'function') {
+      document.querySelectorAll('.canvas-color-dot').forEach(dot => {
+        dot.classList.toggle('active', String(dot.dataset?.paletteColor || '').toLowerCase() === '#009ee3');
+      });
+    }
     parallelLockedDist = null;
     lastParallelDist = null;
     moveCopyRepeatDist = null;
@@ -5856,6 +5863,7 @@
     const penFields = document.getElementById('vector-modal-pen-fields');
     const fillFields = document.getElementById('vector-modal-fill-fields');
     const strokeFields = document.getElementById('vector-modal-stroke-fields');
+    const selectFields = document.getElementById('vector-modal-select-fields');
     const mirrorFields = document.getElementById('vector-modal-mirror-fields');
     const groupFields = document.getElementById('vector-modal-group-fields');
     const rectFields = document.getElementById('vector-modal-rect-fields');
@@ -5878,6 +5886,7 @@
         if (penFields) penFields.hidden = true;
         if (fillFields) fillFields.hidden = true;
         if (strokeFields) strokeFields.hidden = true;
+        if (selectFields) selectFields.hidden = true;
         if (mirrorFields) mirrorFields.hidden = true;
         if (groupFields) groupFields.hidden = true;
         if (rectFields) rectFields.hidden = true;
@@ -5955,20 +5964,18 @@
           const vv = document.getElementById('vector-value');
           if (cv && vv && document.activeElement !== cv) cv.value = vv.value;
         }
-      } else if (['smart-trim', 'cut-span', 'extend', 'trim', 'erase', 'erase-partial'].includes(vectorTool)) {
+      } else if (['smart-trim', 'extend', 'trim', 'erase', 'erase-partial'].includes(vectorTool)) {
         modal.hidden = false;
         const titles = {
           'smart-trim': 'Trim (T)',
-          'cut-span': 'X · Borrar tramo',
-          extend: 'Extender',
+          extend: 'Extender (F)',
           trim: 'Contraer',
           erase: 'Borrar (B)',
           'erase-partial': 'Borrado parcial'
         };
         const hints = {
-          'smart-trim': 'Atajo T o clic: extiende o contrae ambos extremos libres del vector más cercano hasta colisionar con otro vector.',
-          'cut-span': 'Atajo X o clic: borra el vector más cercano o solo el tramo entre cruces más próximo al cursor.',
-          extend: 'Pulsa cerca del extremo de una línea para extenderlo hasta el siguiente trazo.',
+          'smart-trim': 'Atajo T o clic: borra el vector más cercano o solo el tramo entre cruces más próximo al cursor. Esc/Espacio: soltar.',
+          extend: 'Atajo F o clic: prolonga el extremo más cercano de la línea hasta colisionar sin reducir nada.',
           trim: 'Pulsa cerca del extremo de una línea para contraerlo hasta la primera intersección.',
           erase: 'Atajo B: haz clic sobre una línea/guía o arrastra un rectángulo para borrar todas las líneas cruzadas.',
           'erase-partial': 'Arrastra un rectángulo para borrar solo el tramo de líneas que quede dentro.'
@@ -6022,10 +6029,12 @@
       } else if (vectorTool === 'select' && (sel?.type === 'line' || sel?.type === 'guide')) {
         modal.hidden = false;
         modalTitle.textContent = 'Seleccionar (S)';
-        if (genericFields) {
+        if (selectFields) {
+          selectFields.hidden = false;
+        } else if (genericFields) {
           genericFields.hidden = false;
           const gh = document.getElementById('vector-generic-hint');
-          if (gh) gh.textContent = 'Atajo S: selecciona el vector más cercano · Shift + 2º clic: selecciona todos los vectores unidos al primero · Supr: borrar · Esc: deseleccionar.';
+          if (gh) gh.textContent = 'Atajo S: selecciona el vector más cercano · Shift + 2º clic: selecciona todos los vectores unidos · R: magenta · Supr: borrar.';
         }
       } else {
         modal.hidden = true;
@@ -6073,9 +6082,8 @@
       handle:'Pulsa dos esquinas para dibujar un asa a mano, o indica ancho y alto exactos.',
       guide:'Haz clic en el lienzo para colocar una línea guía infinita horizontal, vertical o con ángulo.',
       parallel:'Haz clic cerca de cualquier línea, curva o guía, indica la distancia y pulsa Enter. Ctrl+Shift+S fija la distancia.',
-      'smart-trim':'Trim (T): extiende o contrae ambos extremos libres del vector más cercano hasta colisionar con otro vector.',
-      'cut-span':'X: borra el vector más cercano, o solo el tramo entre cruces más próximo al cursor.',
-      extend:'Pulsa cerca del extremo que quieres extender hasta el siguiente trazo.',
+      'smart-trim':'Trim (T): borra el vector más cercano o solo el tramo entre cruces más próximo al cursor.',
+      extend:'Pulsa cerca del extremo que quieres extender hasta el siguiente trazo (Atajo: F).',
       trim:'Pulsa cerca del extremo que quieres contraer hasta la primera intersección interior.',
       chamfer:'Introduce la distancia y pulsa las dos líneas que forman la esquina.',
       fillet:'Introduce el radio y pulsa las dos líneas que forman la esquina.',
@@ -6173,30 +6181,7 @@
     return true;
   }
   function applySmartTrimAtPoint(pt) {
-    if (!state.dieline || !pt) return false;
-    const hit = VectorCAD.hit(state.dieline, pt, Infinity);
-    if (!hit) {
-      vectorMessage('Trim: no hay ningún vector cercano.');
-      return false;
-    }
-    const res = DielineEngine.repairSingleSegmentEndpoints(
-      state.dieline.cutSegments,
-      state.dieline.foldSegments,
-      hit.kind,
-      hit.index
-    );
-    if (res.changed) {
-      const next = {
-        ...state.dieline,
-        cutSegments: res.cutSegments,
-        foldSegments: res.foldSegments
-      };
-      commitVectorEdit(next);
-      vectorMessage('Trim (T): vector ajustado por ambos extremos libres hasta colisionar.');
-      return true;
-    }
-    vectorMessage('Trim (T): el vector ya colisiona con exactitud o no tiene colisión alcanzable.');
-    return false;
+    return applyCutSpanAtPoint(pt);
   }
   function applyCutSpanAtPoint(pt) {
     if (!state.dieline || !pt) return false;
@@ -6208,10 +6193,10 @@
         state.dieline = res.model;
         markModelModified();
         vectorRefreshControls();
-        vectorMessage('X: guía eliminada.');
+        vectorMessage('Trim (T): guía eliminada.');
       } else {
         commitVectorEdit(res.model);
-        vectorMessage(res.partial ? 'X: tramo entre cruces eliminado.' : 'X: vector completo eliminado.');
+        vectorMessage(res.partial ? 'Trim (T): tramo entre cruces eliminado.' : 'Trim (T): vector completo eliminado.');
       }
       return true;
     } catch (err) {
@@ -6315,10 +6300,6 @@
         return;
       }
       if (vectorTool === 'smart-trim') {
-        applySmartTrimAtPoint(raw);
-        return;
-      }
-      if (vectorTool === 'cut-span') {
         applyCutSpanAtPoint(raw);
         return;
       }
@@ -7371,6 +7352,18 @@
     if (typeof updateB1RetranqueosUI === 'function') updateB1RetranqueosUI(model);
   }
   function commitVectorEdit(model) {
+    // Si hay un color activo distinto de los estándar (azul corte / magenta hendido), aplicarlo a los trazos recién creados
+    const normActive = String(activeStrokeColor || '#009ee3').toLowerCase();
+    if (normActive !== '#009ee3' && normActive !== '#e5007d') {
+      const prevCutLen = state.dieline?.cutSegments?.length || 0;
+      const prevFoldLen = state.dieline?.foldSegments?.length || 0;
+      for (let i = prevCutLen; i < (model.cutSegments?.length || 0); i++) {
+        if (!model.cutSegments[i].strokeColor) model.cutSegments[i].strokeColor = normActive;
+      }
+      for (let i = prevFoldLen; i < (model.foldSegments?.length || 0); i++) {
+        if (!model.foldSegments[i].strokeColor) model.foldSegments[i].strokeColor = normActive;
+      }
+    }
     const preservedFoldOrder = state.dieline?.foldOrder ? JSON.parse(JSON.stringify(state.dieline.foldOrder)) : null;
     const preservedViewportBounds = state.dieline?.viewportBounds ? JSON.parse(JSON.stringify(state.dieline.viewportBounds)) : null;
     const wasNewBlankFile = Boolean(state.dieline?.isNewBlankFile);
@@ -7508,12 +7501,53 @@
     if (toggleBtnEl) toggleBtnEl.onclick = () => toggle(!vectorEditing);
     const closeBtnEl = document.getElementById('vector-close');
     if (closeBtnEl) closeBtnEl.onclick = () => toggle(false);
-    for(const tool of ['select','move','dimension','line','pen','rect','circle','handle','fill','stroke','guide','parallel','mirror','group','smart-trim','cut-span','extend','trim','chamfer','fillet','scale','erase','erase-partial']) {
+    for(const tool of ['select','move','dimension','line','pen','rect','circle','handle','fill','stroke','guide','parallel','mirror','group','smart-trim','extend','trim','chamfer','fillet','scale','erase','erase-partial']) {
       const btn = document.getElementById('vector-tool-'+tool);
       if (btn) btn.onclick = () => {
         if (!vectorEditing) toggle(true);
         setVectorTool(tool);
       };
+    }
+
+    // Paleta rápida de 6 colores (a la derecha de Corte/Hendido) y colores en opciones de Seleccionar
+    const applyColorToCurrentSelection = (hex) => {
+      if (!state.dieline) return false;
+      const items = getSelectedItemsForGroup();
+      if (!items.length) return false;
+      const next = VectorCAD.setSegmentsColor(state.dieline, items, hex);
+      commitVectorEdit(next);
+      vectorMessage(`Color aplicado (${hex}) a ${items.length} trazo(s).`);
+      return true;
+    };
+    const setActiveStrokeColor = (hex, alsoApplySelection = false) => {
+      const norm = String(hex || '#009ee3').toLowerCase();
+      activeStrokeColor = norm;
+      const kindSel = document.getElementById('vector-kind');
+      if (kindSel) kindSel.value = norm === '#e5007d' ? 'fold' : 'cut';
+      if (typeof document.querySelectorAll === 'function') {
+        document.querySelectorAll('.canvas-color-dot').forEach(dot => {
+          dot.classList.toggle('active', String(dot.dataset?.paletteColor || '').toLowerCase() === norm);
+        });
+      }
+      if (alsoApplySelection) applyColorToCurrentSelection(norm);
+      render2FDieline();
+    };
+    if (typeof document.querySelectorAll === 'function') {
+      document.querySelectorAll('.canvas-color-dot').forEach(dot => {
+        dot.onclick = () => setActiveStrokeColor(dot.dataset.paletteColor, true);
+      });
+      document.querySelectorAll('.vector-select-color-swatch').forEach(sw => {
+        sw.onclick = () => {
+          const col = sw.dataset.selectColor;
+          const picker = document.getElementById('vector-select-color-picker');
+          if (picker && col) picker.value = col;
+          setActiveStrokeColor(col, true);
+        };
+      });
+    }
+    const selectColorPicker = document.getElementById('vector-select-color-picker');
+    if (selectColorPicker) {
+      selectColorPicker.oninput = () => setActiveStrokeColor(selectColorPicker.value, true);
     }
 
     // Herramienta Trazo (color personalizado de trazos)
@@ -8308,24 +8342,34 @@
         }
       }
 
-      // Tecla T: herramienta Trim inteligente sobre el vector más cercano al cursor
+      // Tecla T: herramienta Trim (borra vector más cercano o solo el tramo entre cruces más próximo al cursor)
       if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 't' || e.key === 'T') && !isTypingInInput) {
         if (lastCanvas2DMouse.over && state.dieline) {
           e.preventDefault();
           if (!vectorEditing) toggle(true);
           setVectorTool('smart-trim');
-          applySmartTrimAtPoint({ x: lastCanvas2DMouse.x, y: lastCanvas2DMouse.y });
+          applyCutSpanAtPoint({ x: lastCanvas2DMouse.x, y: lastCanvas2DMouse.y });
           return;
         }
       }
 
-      // Tecla X: borra el vector más cercano o solo el tramo entre cruces más próximo al cursor
-      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'x' || e.key === 'X') && !isTypingInInput) {
+      // Tecla R: convierte el vector más cercano (o toda la selección/grupo activo) a magenta/rojo (#e5007d)
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'r' || e.key === 'R') && !isTypingInInput) {
         if (lastCanvas2DMouse.over && state.dieline) {
           e.preventDefault();
-          if (!vectorEditing) toggle(true);
-          setVectorTool('cut-span');
-          applyCutSpanAtPoint({ x: lastCanvas2DMouse.x, y: lastCanvas2DMouse.y });
+          const selItems = getSelectedItemsForGroup();
+          if (selItems.length > 0) {
+            const next = VectorCAD.setSegmentsColor(state.dieline, selItems, '#e5007d');
+            commitVectorEdit(next);
+            vectorMessage(`Tecla R: ${selItems.length} vector(es) cambiados a magenta/rojo.`);
+            return;
+          }
+          const hit = VectorCAD.hit(state.dieline, lastCanvas2DMouse, Infinity);
+          if (hit) {
+            const next = VectorCAD.setStrokeColor(state.dieline, hit, '#e5007d');
+            commitVectorEdit(next);
+            vectorMessage('Tecla R: vector cambiado a magenta.');
+          }
           return;
         }
       }
@@ -8397,22 +8441,12 @@
           const hit = VectorCAD.hit(state.dieline, lastCanvas2DMouse, Infinity);
           if (hit) {
             e.preventDefault();
-            const res = DielineEngine.repairSingleSegmentEndpoints(
-              state.dieline.cutSegments,
-              state.dieline.foldSegments,
-              hit.kind,
-              hit.index
-            );
-            if (res.changed) {
-              const next = {
-                ...state.dieline,
-                cutSegments: res.cutSegments,
-                foldSegments: res.foldSegments
-              };
+            try {
+              const next = VectorCAD.collide(state.dieline, hit, lastCanvas2DMouse, true);
               commitVectorEdit(next);
-              vectorMessage('Tecla F: línea ajustada hasta la intersección más cercana.');
-            } else {
-              vectorMessage('Tecla F: la línea más cercana ya está conectada o no tiene cruce alcanzable.');
+              vectorMessage('Tecla F: extremo más cercano prolongado hasta colisionar.');
+            } catch (err) {
+              vectorMessage('Tecla F: no hay colisión delante de ese extremo.');
             }
           }
         }

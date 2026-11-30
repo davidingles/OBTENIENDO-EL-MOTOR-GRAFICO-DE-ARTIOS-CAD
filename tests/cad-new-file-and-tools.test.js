@@ -39,7 +39,10 @@ test('HTML incluye herramientas Rectángulo y Guía, modal horizontal inferior y
   assert.match(html, /id="vector-move-dist"/);
   assert.match(html, /id="vector-move-copy-repeat"/);
   assert.match(html, /id="vector-tool-smart-trim"[^>]*title="[^"]*Atajo: T[^"]*"[^>]*>.*Trim/);
-  assert.match(html, /id="vector-tool-cut-span"[^>]*title="[^"]*Atajo: X[^"]*"[^>]*>.*X/);
+  assert.doesNotMatch(html, /id="vector-tool-cut-span"/);
+  assert.match(html, /id="canvas-stroke-palette"/);
+  assert.match(html, /class="canvas-color-dot active"[^>]*data-palette-color="#009ee3"/);
+  assert.match(html, /id="vector-modal-select-fields"/);
   assert.match(html, /id="vector-tool-erase"[^>]*title="[^"]*Atajo: B[^"]*"[^>]*>.*Borrar/);
   assert.match(html, /id="vector-tool-pen"[^>]*>.*Pluma/);
   assert.match(html, /id="vector-tool-fill"[^>]*>.*Fill/);
@@ -329,4 +332,13 @@ test('VectorCAD Espejo/Array, Grupo/Desagrupar y Trazo color funcionan correctam
   const ungrp = VectorCAD.ungroupSegments(m, [{ kind: 'cut', index: 0 }]);
   assert.equal(ungrp.model.cutSegments[0].vectorGroup, undefined);
   assert.equal(ungrp.model.cutSegments[1].vectorGroup, undefined);
+
+  // 5. Extender (F) prolonga solo el extremo más cercano al cursor sin reducir un cruce existente
+  let mExt = blankModel();
+  mExt = VectorCAD.addLine(mExt, { x: 0, y: 50 }, { x: 120, y: 50 }, 'cut'); // cruza x=50, libre por la derecha hasta x=200
+  mExt = VectorCAD.addLine(mExt, { x: 50, y: 0 }, { x: 50, y: 100 }, 'cut');
+  mExt = VectorCAD.addLine(mExt, { x: 200, y: 0 }, { x: 200, y: 100 }, 'cut');
+  const extended = VectorCAD.collide(mExt, { kind: 'cut', index: 0 }, { x: 115, y: 50 }, true);
+  assert.equal(extended.cutSegments[0].x1, 0, 'El extremo izquierdo no debe reducirse ni alterarse');
+  assert.equal(extended.cutSegments[0].x2, 200, 'El extremo derecho debe prolongarse hasta x=200');
 });

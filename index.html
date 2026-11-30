@@ -776,9 +776,8 @@
             <button id="vector-tool-parallel" type="button" title="Paralelo del mismo tipo (línea, círculo o guía): 1er clic referencia, 2º clic o teclear distancia (Ctrl+Shift+S: repetir)">∥ Paralelo</button>
             <button id="vector-tool-mirror" type="button" title="Espejo / Array simétrico: haz clic en la línea o guía que servirá de eje">⇆ Espejo</button>
             <button id="vector-tool-group" type="button" title="Agrupar selección (Ctrl+G) o desagrupar (Ctrl+Shift+G)">⊞ Grupo</button>
-            <button id="vector-tool-smart-trim" type="button" title="Trim inteligente: extiende o contrae ambos extremos libres del vector más cercano hasta colisionar (Atajo: T sobre el canvas)">⇥ Trim</button>
-            <button id="vector-tool-cut-span" type="button" title="Borrar vector más cercano o solo el tramo entre cruces más próximo al cursor (Atajo: X sobre el canvas)">✕ X</button>
-            <button id="vector-tool-extend" type="button" title="Extender un extremo de una línea hasta el siguiente trazo">↗ Extender</button>
+            <button id="vector-tool-smart-trim" type="button" title="Trim: borra el vector más cercano o solo el tramo entre cruces más próximo al cursor (Atajo: T sobre el canvas)">⇥ Trim</button>
+            <button id="vector-tool-extend" type="button" title="Extender el extremo más cercano de una línea hasta colisionar (Atajo: F sobre el canvas)">↗ Extender</button>
             <button id="vector-tool-trim" type="button" title="Contraer un extremo de una línea hasta la primera intersección">↙ Contraer</button>
             <button id="vector-tool-chamfer" type="button" title="Crear chaflán recto entre dos líneas que forman esquina">⌁ Chaflán</button>
             <button id="vector-tool-fillet" type="button" title="Crear esquina redondeada con radio entre dos líneas">◜ Radio</button>
@@ -817,15 +816,26 @@
 
       <!-- Área principal del lienzo 2D bajo la barra integrada -->
       <div class="canvas-2d-stage">
-        <!-- Leyenda superior izquierda (Corte, Hendido) -->
-        <div class="dieline-legend-card">
-          <div class="legend-entry">
-            <span class="legend-swatch trim"></span>
-            <span class="legend-text">Corte</span>
+        <!-- Leyenda superior izquierda (Corte, Hendido) + 6 colores rápidos de trazo -->
+        <div class="canvas-top-left-bar">
+          <div class="dieline-legend-card">
+            <div class="legend-entry">
+              <span class="legend-swatch trim"></span>
+              <span class="legend-text">Corte</span>
+            </div>
+            <div class="legend-entry">
+              <span class="legend-swatch crease"></span>
+              <span class="legend-text">Hendido</span>
+            </div>
           </div>
-          <div class="legend-entry">
-            <span class="legend-swatch crease"></span>
-            <span class="legend-text">Hendido</span>
+
+          <div id="canvas-stroke-palette" class="canvas-stroke-palette" role="group" aria-label="Color activo de trazo">
+            <button type="button" class="canvas-color-dot" data-palette-color="#facc15" style="background:#facc15" title="Amarillo"></button>
+            <button type="button" class="canvas-color-dot" data-palette-color="#22c55e" style="background:#22c55e" title="Verde"></button>
+            <button type="button" class="canvas-color-dot active" data-palette-color="#009ee3" style="background:#009ee3" title="Azul (Corte por defecto)"></button>
+            <button type="button" class="canvas-color-dot" data-palette-color="#e5007d" style="background:#e5007d" title="Magenta (Hendido · Atajo R)"></button>
+            <button type="button" class="canvas-color-dot" data-palette-color="#ffffff" style="background:#ffffff" title="Blanco"></button>
+            <button type="button" class="canvas-color-dot" data-palette-color="#a855f7" style="background:#a855f7" title="Morado"></button>
           </div>
         </div>
 
@@ -1100,9 +1110,33 @@
             </div>
           </div>
 
+          <!-- Campos de Seleccionar (color del trazado/vectores seleccionados) -->
+          <div id="vector-modal-select-fields" class="vector-modal-fields" hidden>
+            <div class="vector-fill-swatches" role="group" aria-label="Color del vector seleccionado">
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#facc15" style="background:#facc15" title="Amarillo"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#22c55e" style="background:#22c55e" title="Verde"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#009ee3" style="background:#009ee3" title="Azul"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#e5007d" style="background:#e5007d" title="Magenta (R)"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#ffffff" style="background:#ffffff" title="Blanco"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#a855f7" style="background:#a855f7" title="Morado"></button>
+            </div>
+            <label>Color
+              <input id="vector-select-color-picker" type="color" value="#009ee3" class="vector-fill-color-input">
+            </label>
+            <p class="vector-modal-hint">S: seleccionar más cercano · Shift+2º clic: cadena unida · R: magenta · T: trim · F: prolongar · Supr: borrar · Esc/Espacio: soltar.</p>
+          </div>
+
           <!-- Campos para Selección por Rectángulo (Shift + M) -->
           <div id="vector-modal-box-fields" class="vector-modal-fields" hidden>
             <div id="vector-box-count-badge" class="vector-selection-badge">0 trazos seleccionados</div>
+            <div class="vector-fill-swatches" role="group" aria-label="Color de la selección">
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#facc15" style="background:#facc15" title="Amarillo"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#22c55e" style="background:#22c55e" title="Verde"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#009ee3" style="background:#009ee3" title="Azul"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#e5007d" style="background:#e5007d" title="Magenta (R)"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#ffffff" style="background:#ffffff" title="Blanco"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#a855f7" style="background:#a855f7" title="Morado"></button>
+            </div>
             <label>x , y
               <input id="vector-box-xy" type="text" placeholder="-20 0" value="-20 0">
             </label>
@@ -1115,6 +1149,7 @@
               <button id="vector-btn-delete-box" type="button" class="btn-danger-outline">🗑️ Borrar (Supr)</button>
               <button id="vector-btn-cancel-box" type="button" class="btn-outline">Cerrar</button>
             </div>
+            <p class="vector-modal-hint">Ctrl+G: agrupar · Ctrl+Shift+G: desagrupar · R: rojo/magenta · Shift+M: mover/copiar.</p>
           </div>
 
           <!-- Campos para Cota / Herramienta Acotar -->
