@@ -263,6 +263,100 @@
     return addParallelEntity(model,ref,clickPoint,dist).model;
   }
 
+  function evalCubicBezier(p0,p1,p2,p3,t){
+    const u=1-t,tt=t*t,uu=u*u,uuu=uu*u,ttt=tt*t;
+    return {
+      x:uuu*p0.x+3*uu*t*p1.x+3*u*tt*p2.x+ttt*p3.x,
+      y:uuu*p0.y+3*uu*t*p1.y+3*u*tt*p2.y+ttt*p3.y
+    };
+  }
+
+  function sampleBezierPathPoints(path,stepsPerCurve=24){
+    const nodes=Array.isArray(path?.nodes)?path.nodes:[];
+    if(nodes.length<2)return [];
+    const segCount=path.closed?nodes.length:nodes.length-1;
+    const pts=[];
+    for(let i=0;i<segCount;i++){
+      const n0=nodes[i],n1=nodes[(i+1)%nodes.length];
+      const hasHandles=Boolean(n0.handleOut||n1.handleIn);
+      if(!hasHandles){
+        if(pts.length===0)pts.push({x:n0.x,y:n0.y});
+        pts.push({x:n1.x,y:n1.y});
+      }else{
+        const c1=n0.handleOut||{x:n0.x,y:n0.y};
+        const c2=n1.handleIn||{x:n1.x,y:n1.y};
+        const steps=Math.max(8,stepsPerCurve);
+        for(let k=(pts.length===0?0:1);k<=steps;k++){
+          pts.push(evalCubicBezier(n0,c1,c2,n1,k/steps));
+        }
+      }
+    }
+    return pts;
+  }
+
+  function upsertBezierPath(model,path){
+    const m=normalize(model);
+    if(!Array.isArray(m.bezierPaths))m.bezierPaths=[];
+    const id=path.id||('pen-'+Date.now()+'-'+Math.random().toString(36).slice(2));
+    const kind=path.kind==='fold'?'fold':'cut';
+    const cleanPath={
+      id,
+      kind,
+      closed:Boolean(path.closed),
+      nodes:(path.nodes||[]).map(n=>({
+        x:+Number(n.x).toFixed(3),
+        y:+Number(n.y).toFixed(3),
+        handleIn:n.handleIn?{x:+Number(n.handleIn.x).toFixed(3),y:+Number(n.handleIn.y).toFixed(3)}:null,
+        handleOut:n.handleOut?{x:+Number(n.handleOut.x).toFixed(3),y:+Number(n.handleOut.y).toFixed(3)}:null
+      }))
+    };
+    const idx=m.bezierPaths.findIndex(p=>p.id===id);
+    if(idx>=0)m.bezierPaths[idx]=cleanPath;
+    else m.bezierPaths.push(cleanPath);
+
+    // Replace existing tessellated segments for this bezier path
+    m.cutSegments=m.cutSegments.filter(s=>s.vectorGroup!==id);
+    m.foldSegments=m.foldSegments.filter(s=>s.vectorGroup!==id);
+    const pts=sampleBezierPathPoints(cleanPath,24);
+    const targetList=list(m,kind);
+    const extra={type:kind==='fold'?'FOLD':'CUT',vectorGroup:id,vectorCreated:true};
+    for(let i=0;i<pts.length-1;i++){
+      if(distance(pts[i],pts[i+1])>=0.02){
+        targetList.push(line(pts[i],pts[i+1],extra));
+      }
+    }
+    return {model:m,path:cleanPath};
+  }
+
+  function hitBezierControl(model,p,tolerance){
+    const paths=Array.isArray(model?.bezierPaths)?model.bezierPaths:[];
+    let best=tolerance,found=null;
+    // 1. Handles first (higher priority when overlapping near anchor)
+    for(const path of paths){
+      for(let i=0;i<(path.nodes||[]).length;i++){
+        const n=path.nodes[i];
+        if(n.handleIn){
+          const d=distance(p,n.handleIn);
+          if(d<best){best=d;found={pathId:path.id,nodeIndex:i,part:'handleIn'};}
+        }
+        if(n.handleOut){
+          const d=distance(p,n.handleOut);
+          if(d<best){best=d;found={pathId:path.id,nodeIndex:i,part:'handleOut'};}
+        }
+      }
+    }
+    if(found)return found;
+    // 2. Anchor nodes
+    for(const path of paths){
+      for(let i=0;i<(path.nodes||[]).length;i++){
+        const n=path.nodes[i];
+        const d=distance(p,n);
+        if(d<best){best=d;found={pathId:path.id,nodeIndex:i,part:'anchor'};}
+      }
+    }
+    return found;
+  }
+
   function deleteGuide(model,id){
     const m=normalize(model);
     m.guides=(Array.isArray(m.guides)?m.guides:[]).filter(g=>g.id!==id);
@@ -655,6 +749,8 @@
   function rebuild(model,engine){
     const m=normalize(model),all=[...m.cutSegments,...m.foldSegments];
     if(Array.isArray(model.guides))m.guides=clone(model.guides);
+    if(Array.isArray(model.bezierPaths))m.bezierPaths=clone(model.bezierPaths);
+    if(Array.isArray(model.regionFills))m.regionFills=clone(model.regionFills);
     if(model.isNewBlankFile)m.isNewBlankFile=true;
     if(model.viewportBounds)m.viewportBounds=clone(model.viewportBounds);
     if(!all.length){
@@ -728,5 +824,5 @@
     }
     return engine.enforceFlapLengthLimit(m);
   }
-  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,findNearestReference,parallelDistanceToPoint,parallelEntityPreview,addParallelEntity,parallelGuideParams,addParallelGuide,deleteGuide,clearGuides,collide,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
+  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,findNearestReference,parallelDistanceToPoint,parallelEntityPreview,addParallelEntity,parallelGuideParams,addParallelGuide,evalCubicBezier,sampleBezierPathPoints,upsertBezierPath,hitBezierControl,deleteGuide,clearGuides,collide,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
 });

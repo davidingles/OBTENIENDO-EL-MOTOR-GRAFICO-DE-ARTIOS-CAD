@@ -3598,5 +3598,41 @@ body.vicente-focus-mode .right-floating-container {
   display: none !important;
 }
 
+/* Controles de la herramienta Fill en la barra inferior */
+.vector-fill-color-input {
+  width: 34px !important;
+  height: 26px;
+  padding: 2px !important;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.vector-fill-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.vector-fill-swatch {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(148, 163, 184, 0.55);
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+.vector-fill-swatch:hover {
+  transform: scale(1.14);
+}
+.vector-fill-swatch.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px #0284c7;
+}
+.vector-fill-opacity-slider {
+  width: 78px;
+  accent-color: #0284c7;
+  cursor: pointer;
+}
+
+
 
 

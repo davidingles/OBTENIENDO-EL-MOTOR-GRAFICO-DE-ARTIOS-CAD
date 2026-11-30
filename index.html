@@ -765,9 +765,11 @@
             <button id="vector-tool-select" type="button" class="active">↖ Seleccionar</button>
             <button id="vector-tool-dimension" type="button">📏 Acotar</button>
             <button id="vector-tool-line" type="button">╱ Línea</button>
+            <button id="vector-tool-pen" type="button" title="Pluma Bézier: clic para vértice, clic y arrastrar para manejadores de curva">✒ Pluma</button>
             <button id="vector-tool-rect" type="button">▭ Rectángulo</button>
             <button id="vector-tool-circle" type="button">◯ Círculo</button>
             <button id="vector-tool-handle" type="button">⬭ Asa</button>
+            <button id="vector-tool-fill" type="button" title="Rellenar de color el interior de cualquier figura cerrada">🪣 Fill</button>
             <button id="vector-tool-guide" type="button" title="Línea guía infinita horizontal, vertical o con ángulo">┼ Guía</button>
             <button id="vector-tool-parallel" type="button" title="Crea una guía paralela a la línea, curva o guía más cercana">∥ Paralelo</button>
             <button id="vector-tool-extend" type="button">↗ Extender</button>
@@ -953,6 +955,39 @@
               <button id="vector-btn-clear-guides" type="button" class="btn-danger-outline">Borrar guías</button>
             </div>
             <p class="vector-modal-hint">Haz clic en el lienzo para colocar la guía. <strong>Espacio</strong>: alterna Horizontal / Vertical.</p>
+          </div>
+
+          <!-- Campos de Pluma Bézier -->
+          <div id="vector-modal-pen-fields" class="vector-modal-fields" hidden>
+            <div class="vector-modal-actions">
+              <button id="vector-btn-pen-finish" type="button" class="btn-primary-blue">Terminar trazo</button>
+              <button id="vector-btn-pen-close" type="button" class="btn-outline">Cerrar figura</button>
+            </div>
+            <p class="vector-modal-hint">Clic: vértice · Clic+arrastrar: sacar manejadores de curva. Arrastra cualquier manejador visible para editarlo (<strong>Alt</strong>: ángulo independiente). <strong>Enter</strong>: terminar.</p>
+          </div>
+
+          <!-- Campos de Fill (Relleno de color) -->
+          <div id="vector-modal-fill-fields" class="vector-modal-fields" hidden>
+            <label>Color
+              <input id="vector-fill-color" type="color" value="#38bdf8" class="vector-fill-color-input">
+            </label>
+            <div class="vector-fill-swatches" role="group" aria-label="Colores rápidos">
+              <button type="button" class="vector-fill-swatch active" data-fill-color="#38bdf8" style="background:#38bdf8" title="Azul celeste"></button>
+              <button type="button" class="vector-fill-swatch" data-fill-color="#22c55e" style="background:#22c55e" title="Verde"></button>
+              <button type="button" class="vector-fill-swatch" data-fill-color="#eab308" style="background:#eab308" title="Amarillo"></button>
+              <button type="button" class="vector-fill-swatch" data-fill-color="#f97316" style="background:#f97316" title="Naranja"></button>
+              <button type="button" class="vector-fill-swatch" data-fill-color="#ef4444" style="background:#ef4444" title="Rojo"></button>
+              <button type="button" class="vector-fill-swatch" data-fill-color="#a855f7" style="background:#a855f7" title="Morado"></button>
+              <button type="button" class="vector-fill-swatch" data-fill-color="#ffffff" style="background:#ffffff" title="Blanco"></button>
+              <button type="button" class="vector-fill-swatch" data-fill-color="#d4a373" style="background:#d4a373" title="Cartón Kraft"></button>
+            </div>
+            <label>Opacidad
+              <input id="vector-fill-opacity" type="range" min="15" max="100" step="5" value="80" class="vector-fill-opacity-slider">
+            </label>
+            <div class="vector-modal-actions">
+              <button id="vector-btn-fill-clear" type="button" class="btn-danger-outline">Borrar rellenos</button>
+            </div>
+            <p class="vector-modal-hint">Haz clic dentro de cualquier figura cerrada para rellenarla. <strong>Alt+clic</strong> quita el relleno de esa zona.</p>
           </div>
 
           <!-- Campos de Paralelo -->

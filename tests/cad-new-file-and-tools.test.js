@@ -34,6 +34,11 @@ test('HTML incluye herramientas Rectángulo y Guía, modal horizontal inferior y
   assert.match(html, /id="vector-guide-angle"/);
   assert.doesNotMatch(html, /id="vector-btn-add-guide"/);
   assert.match(html, /id="vector-line-len"[\s\S]*?id="vector-line-angle"/);
+  assert.match(html, /id="vector-tool-pen"[^>]*>.*Pluma/);
+  assert.match(html, /id="vector-tool-fill"[^>]*>.*Fill/);
+  assert.match(html, /id="vector-modal-pen-fields"/);
+  assert.match(html, /id="vector-modal-fill-fields"/);
+  assert.match(html, /id="vector-fill-color"/);
   assert.match(html, /id="vector-tool-guide"[\s\S]*?id="vector-tool-parallel"[^>]*>.*Paralelo/);
   assert.match(html, /id="vector-modal-parallel-fields"/);
   assert.match(html, /id="vector-parallel-dist"/);
@@ -163,4 +168,32 @@ test('VectorCAD Paralelo: crea el mismo tipo de entidad (línea->línea, guía->
   const outerRef = VectorCAD.findNearestReference(m, { x: 340, y: 100 });
   assert.equal(outerRef.type, 'circle');
   assert.ok(Math.abs(outerRef.radius - 40) < 0.1);
+});
+
+test('VectorCAD Pluma Bézier: crea curvas con manejadores, detecta manejadores editables y conserva rellenos Fill', () => {
+  let m = blankModel();
+  const res = VectorCAD.upsertBezierPath(m, {
+    id: 'pen-test-1',
+    kind: 'cut',
+    closed: true,
+    nodes: [
+      { x: 0, y: 0, handleIn: { x: -20, y: 0 }, handleOut: { x: 20, y: -30 } },
+      { x: 100, y: 0, handleIn: { x: 80, y: -30 }, handleOut: { x: 120, y: 20 } },
+      { x: 50, y: 80, handleIn: { x: 80, y: 80 }, handleOut: { x: 20, y: 80 } }
+    ]
+  });
+  m = res.model;
+  assert.equal(m.bezierPaths.length, 1);
+  assert.ok(m.cutSegments.length >= 48, 'La curva Bézier cerrada debe teselarse en segmentos de corte');
+
+  // Detectar manejador para manipularlo
+  const hitH = VectorCAD.hitBezierControl(m, { x: 21, y: -29 }, 5);
+  assert.ok(hitH && hitH.pathId === 'pen-test-1' && hitH.nodeIndex === 0 && hitH.part === 'handleOut');
+
+  // Reconstruir conserva bezierPaths, genera cara cerrada y conserva regionFills
+  m.regionFills = [{ id: 'fill-1', polygon: [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 50, y: 80 }], color: '#38bdf8', opacity: 0.8 }];
+  const rebuilt = VectorCAD.rebuild(m, DielineEngine);
+  assert.equal(rebuilt.faces.length, 1);
+  assert.equal(rebuilt.bezierPaths.length, 1);
+  assert.equal(rebuilt.regionFills.length, 1);
 });

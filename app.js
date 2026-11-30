@@ -2527,8 +2527,54 @@
           holeDrag = { startX: rawP.x, startY: rawP.y, curX: rawP.x, curY: rawP.y, hole };
           return;
         }
+        if (vectorTool === 'pen') {
+          const tf = get2DTransform(canvas, getCanvasBounds(state.dieline));
+          const ratio = canvas.width / Math.max(1, canvas.getBoundingClientRect().width);
+          const ctrlTol = 12 * ratio / (tf.scale || 1);
+          const snapP = vectorWorldPoint(e, canvas, true);
+          const kind = document.getElementById('vector-kind')?.value === 'fold' ? 'fold' : 'cut';
+          if (!vectorDraft?.penPath) {
+            const ctrlHit = VectorCAD.hitBezierControl(state.dieline, rawP, ctrlTol);
+            if (ctrlHit) {
+              penDrag = { mode: 'editHandle', ...ctrlHit };
+              render2FDieline();
+              return;
+            }
+            const newPath = {
+              id: 'pen-' + Date.now() + '-' + Math.random().toString(36).slice(2),
+              kind,
+              closed: false,
+              nodes: [{ x: snapP.x, y: snapP.y, handleIn: null, handleOut: null }]
+            };
+            vectorDraft = { penPath: newPath };
+            penDrag = { mode: 'newNode', path: newPath, nodeIndex: 0 };
+            vectorPointer = snapP;
+            render2FDieline();
+            return;
+          }
+          const penPath = vectorDraft.penPath;
+          const first = penPath.nodes[0];
+          if (penPath.nodes.length >= 2 && first && Math.hypot(rawP.x - first.x, rawP.y - first.y) <= ctrlTol) {
+            penPath.closed = true;
+            penDrag = { mode: 'closeHandle', path: penPath, nodeIndex: 0 };
+            render2FDieline();
+            return;
+          }
+          penPath.nodes.push({ x: snapP.x, y: snapP.y, handleIn: null, handleOut: null });
+          penDrag = { mode: 'newNode', path: penPath, nodeIndex: penPath.nodes.length - 1 };
+          vectorPointer = snapP;
+          render2FDieline();
+          return;
+        }
         if (vectorTool === 'select') {
-          const tf = get2DTransform(canvas, state.dieline.bounds);
+          const tf = get2DTransform(canvas, getCanvasBounds(state.dieline));
+          const ratio = canvas.width / Math.max(1, canvas.getBoundingClientRect().width);
+          const ctrlHit = VectorCAD.hitBezierControl(state.dieline, rawP, 12 * ratio / (tf.scale || 1));
+          if (ctrlHit) {
+            penDrag = { mode: 'editHandle', ...ctrlHit };
+            render2FDieline();
+            return;
+          }
           const arrowHit = hitTestArrow(state.dieline, rawP, 12 / (tf.scale || 1));
           if (arrowHit) {
             vectorSelection = { type: 'dimension', arrow: arrowHit };
@@ -2606,6 +2652,56 @@
         } else if (lastCanvas2DMouse.over) {
           lastCanvas2DMouse.over = false;
           render2FDieline();
+        }
+      }
+      if (penDrag && state.dieline) {
+        const cur = vectorWorldPoint(e, canvas);
+        const tf = get2DTransform(canvas, getCanvasBounds(state.dieline));
+        if (penDrag.mode === 'newNode' || penDrag.mode === 'closeHandle') {
+          const node = penDrag.path.nodes[penDrag.nodeIndex];
+          if (node && Math.hypot(cur.x - node.x, cur.y - node.y) > 2 / (tf.scale || 1)) {
+            node.handleOut = { x: cur.x, y: cur.y };
+            node.handleIn = { x: 2 * node.x - cur.x, y: 2 * node.y - cur.y };
+          }
+          vectorPointer = cur;
+          render2FDieline();
+          return;
+        }
+        if (penDrag.mode === 'editHandle') {
+          const path = (state.dieline.bezierPaths || []).find(bp => bp.id === penDrag.pathId);
+          const node = path?.nodes?.[penDrag.nodeIndex];
+          if (path && node) {
+            if (penDrag.part === 'anchor') {
+              const dx = cur.x - node.x, dy = cur.y - node.y;
+              node.x = cur.x; node.y = cur.y;
+              if (node.handleIn) { node.handleIn.x += dx; node.handleIn.y += dy; }
+              if (node.handleOut) { node.handleOut.x += dx; node.handleOut.y += dy; }
+            } else if (penDrag.part === 'handleOut') {
+              node.handleOut = { x: cur.x, y: cur.y };
+              if (!e.altKey && node.handleIn) {
+                const vx = cur.x - node.x, vy = cur.y - node.y;
+                const vLen = Math.hypot(vx, vy);
+                const inLen = Math.hypot(node.handleIn.x - node.x, node.handleIn.y - node.y);
+                if (vLen > 1e-4) {
+                  node.handleIn = { x: node.x - (vx / vLen) * inLen, y: node.y - (vy / vLen) * inLen };
+                }
+              }
+            } else if (penDrag.part === 'handleIn') {
+              node.handleIn = { x: cur.x, y: cur.y };
+              if (!e.altKey && node.handleOut) {
+                const vx = cur.x - node.x, vy = cur.y - node.y;
+                const vLen = Math.hypot(vx, vy);
+                const outLen = Math.hypot(node.handleOut.x - node.x, node.handleOut.y - node.y);
+                if (vLen > 1e-4) {
+                  node.handleOut = { x: node.x - (vx / vLen) * outLen, y: node.y - (vy / vLen) * outLen };
+                }
+              }
+            }
+            const res = VectorCAD.upsertBezierPath(state.dieline, path);
+            state.dieline = res.model;
+            render2FDieline();
+          }
+          return;
         }
       }
       if (holeDrag) {
@@ -2698,6 +2794,20 @@
     window.addEventListener('pointerup', () => {
       state.view2D.isDragging = false;
       artworkDrag = null;
+      if (penDrag) {
+        const drag = penDrag;
+        penDrag = null;
+        if (drag.mode === 'closeHandle' && drag.path) {
+          commitPenPath(drag.path);
+          vectorDraft = null;
+          vectorMessage('Figura cerrada con Pluma. Puedes arrastrar los manejadores visibles para ajustarla.');
+        } else if (drag.mode === 'editHandle' && state.dieline) {
+          const path = (state.dieline.bezierPaths || []).find(bp => bp.id === drag.pathId);
+          if (path) commitPenPath(path);
+        }
+        render2FDieline();
+        return;
+      }
       if (boxSelect) {
         const box = {
           minX: Math.min(boxSelect.startX, boxSelect.curX),
@@ -3037,6 +3147,32 @@
         }
         ctx.stroke();
       }
+    }
+
+    // 0b. Rellenos de color creados por el usuario con la herramienta Fill (visibles también en archivo-nuevo)
+    if (Array.isArray(model.regionFills) && model.regionFills.length > 0) {
+      ctx.save();
+      for (const fill of model.regionFills) {
+        if (!Array.isArray(fill.polygon) || fill.polygon.length < 3) continue;
+        ctx.beginPath();
+        fill.polygon.forEach((p, idx) => {
+          const sx = tf.toScreenX(p.x), sy = tf.toScreenY(p.y);
+          if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        });
+        ctx.closePath();
+        for (const hole of (fill.holes || [])) {
+          if (!Array.isArray(hole) || hole.length < 3) continue;
+          hole.forEach((p, idx) => {
+            const sx = tf.toScreenX(p.x), sy = tf.toScreenY(p.y);
+            if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+          });
+          ctx.closePath();
+        }
+        ctx.globalAlpha = Number.isFinite(fill.opacity) ? fill.opacity : 0.8;
+        ctx.fillStyle = fill.color || '#38bdf8';
+        ctx.fill('evenodd');
+      }
+      ctx.restore();
     }
 
     // 1. Rellenar caras detectadas del troquel (no en modo dibujo libre archivo-nuevo)
@@ -4312,6 +4448,8 @@
       foldSegments: [],
       foldSegmentsMm: [],
       guides: [],
+      bezierPaths: [],
+      regionFills: [],
       bleedSegments: [],
       bleedSegmentsMm: [],
       faces: [],
@@ -5494,11 +5632,45 @@
 
   // Edits are applied to a private model snapshot until explicitly saved.
   let vectorEditing=false, vectorSelection=null;
-  let vectorTool='select', vectorDraft=null, vectorPointer=null, holeDrag=null, boxSelect=null, boxSelectCandidate=null;
+  let vectorTool='select', vectorDraft=null, vectorPointer=null, holeDrag=null, boxSelect=null, boxSelectCandidate=null, penDrag=null;
   let guideOrientation = 'h';
   let parallelLockedDist = null;
   let lastParallelDist = null;
   let lastCanvas2DMouse = { x: 0, y: 0, screenX: NaN, screenY: NaN, over: false };
+  function commitPenPath(path) {
+    if (!state.dieline || !path || !Array.isArray(path.nodes) || path.nodes.length < 2) return;
+    const res = VectorCAD.upsertBezierPath(state.dieline, path);
+    commitVectorEdit(res.model);
+  }
+  function findClosedRegionAtPoint(model, pt) {
+    if (!model || !pt) return null;
+    // 1. Buscar en caras cerradas detectadas (preferir la de menor área si hay anidadas)
+    const candidates = [];
+    for (const face of (model.faces || [])) {
+      if (!Array.isArray(face.polygon) || face.polygon.length < 3) continue;
+      if (DielineEngine.pointInPolygon(pt, face.polygon) && !(face.holes || []).some(h => DielineEngine.pointInPolygon(pt, h))) {
+        candidates.push({
+          id: 'face-' + face.id,
+          polygon: face.polygon,
+          holes: face.holes || [],
+          area: Number(face.areaMm2 || face.area || 0) || Math.abs((face.bounds?.width || 1) * (face.bounds?.height || 1))
+        });
+      }
+    }
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => a.area - b.area);
+      return candidates[0];
+    }
+    // 2. Fallback: trazos Bézier cerrados directamente
+    for (const bp of (model.bezierPaths || [])) {
+      if (!bp.closed) continue;
+      const poly = VectorCAD.sampleBezierPathPoints(bp, 24);
+      if (poly.length >= 3 && DielineEngine.pointInPolygon(pt, poly)) {
+        return { id: 'bp-' + bp.id, polygon: poly, holes: [], area: 1 };
+      }
+    }
+    return null;
+  }
   function parseOptionalPositive(id) {
     const raw = String(document.getElementById(id)?.value ?? '').trim().replace(',', '.');
     if (!raw) return null;
@@ -5652,6 +5824,8 @@
 
     const modal = document.getElementById('vector-tool-modal');
     const lineFields = document.getElementById('vector-modal-line-fields');
+    const penFields = document.getElementById('vector-modal-pen-fields');
+    const fillFields = document.getElementById('vector-modal-fill-fields');
     const rectFields = document.getElementById('vector-modal-rect-fields');
     const circleFields = document.getElementById('vector-modal-circle-fields');
     const handleFields = document.getElementById('vector-modal-handle-fields');
@@ -5668,6 +5842,8 @@
     if (modal && lineFields && circleFields && handleFields && holeFields) {
       const hideAllModalFields = () => {
         lineFields.hidden = true;
+        if (penFields) penFields.hidden = true;
+        if (fillFields) fillFields.hidden = true;
         if (rectFields) rectFields.hidden = true;
         circleFields.hidden = true;
         handleFields.hidden = true;
@@ -5685,6 +5861,14 @@
         modal.hidden = false;
         modalTitle.textContent = 'Línea';
         lineFields.hidden = false;
+      } else if (vectorTool === 'pen') {
+        modal.hidden = false;
+        modalTitle.textContent = 'Pluma Bézier';
+        if (penFields) penFields.hidden = false;
+      } else if (vectorTool === 'fill') {
+        modal.hidden = false;
+        modalTitle.textContent = 'Fill · Relleno';
+        if (fillFields) fillFields.hidden = false;
       } else if (vectorTool === 'rect') {
         modal.hidden = false;
         modalTitle.textContent = 'Rectángulo';
@@ -5806,6 +5990,8 @@
       select:'Selecciona trazos arrastrando un rectángulo o pulsa sobre una línea, guía o cota. Mayús: ortogonal. Supr: borrar.',
       dimension:'Acotar: pulsa el inicio y el final de la cota. Solo en línea recta ortogonal (X o Y) con imanes a vectores rectos.',
       line:'Pulsa el inicio y después el final de la línea (o indica longitud fija). Mayús: ortogonal.',
+      pen:'Pluma Bézier: clic para vértice, clic y arrastrar para sacar manejadores de curva. Arrastra cualquier manejador visible para ajustarlo.',
+      fill:'Haz clic dentro de cualquier figura cerrada para rellenarla de color. Alt+clic quita el relleno.',
       rect:'Pulsa dos esquinas para dibujar un rectángulo a mano, o indica ancho y alto exactos. Mayús: cuadrado.',
       circle:'Pulsa el centro y el borde para dibujar un círculo a mano, o indica un radio/diámetro exacto.',
       handle:'Pulsa dos esquinas para dibujar un asa a mano, o indica ancho y alto exactos.',
@@ -5922,6 +6108,39 @@
         selectDimType(dimType);
         render2FDieline();
         vectorMessage(`Cota ${dimType} (${len.toFixed(1)} mm) trazada y actualizada en Medidas.`);
+        return;
+      }
+      if (vectorTool === 'fill') {
+        const region = findClosedRegionAtPoint(state.dieline, raw);
+        if (!region) {
+          vectorMessage('Haz clic dentro de una figura cerrada para rellenarla de color.');
+          return;
+        }
+        recordUndoState();
+        if (!Array.isArray(state.dieline.regionFills)) state.dieline.regionFills = [];
+        // Quitar relleno previo en esa misma zona si existe
+        state.dieline.regionFills = state.dieline.regionFills.filter(f =>
+          !(Array.isArray(f.polygon) && f.polygon.length >= 3 && DielineEngine.pointInPolygon(raw, f.polygon) && !(f.holes || []).some(h => DielineEngine.pointInPolygon(raw, h)))
+        );
+        if (e.altKey) {
+          markModelModified();
+          render2FDieline();
+          vectorMessage('Relleno eliminado de esa zona.');
+          return;
+        }
+        const color = document.getElementById('vector-fill-color')?.value || '#38bdf8';
+        const opPct = Number(document.getElementById('vector-fill-opacity')?.value);
+        const opacity = Number.isFinite(opPct) ? Math.max(0.1, Math.min(1, opPct / 100)) : 0.8;
+        state.dieline.regionFills.push({
+          id: 'fill-' + Date.now() + '-' + Math.random().toString(36).slice(2),
+          polygon: region.polygon.map(pt => ({ x: pt.x, y: pt.y })),
+          holes: (region.holes || []).map(h => h.map(pt => ({ x: pt.x, y: pt.y }))),
+          color,
+          opacity
+        });
+        markModelModified();
+        render2FDieline();
+        vectorMessage(`Zona rellenada con color ${color}.`);
         return;
       }
       if (vectorTool === 'parallel') {
@@ -6288,7 +6507,107 @@
       }
     }
 
+    // 1b. Render visible Bézier handles and anchors for all bezierPaths (manipulables en Pluma y Seleccionar)
+    const drawBezierNodeControls = (path) => {
+      if (!path || !Array.isArray(path.nodes) || !path.nodes.length) return;
+      ctx.save();
+      for (const n of path.nodes) {
+        const ax = tf.toScreenX(n.x), ay = tf.toScreenY(n.y);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.fillStyle = '#38bdf8';
+        ctx.lineWidth = 1.2 * dpr;
+        if (n.handleIn) {
+          const hx = tf.toScreenX(n.handleIn.x), hy = tf.toScreenY(n.handleIn.y);
+          ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(hx, hy); ctx.stroke();
+          ctx.beginPath(); ctx.arc(hx, hy, 3.8 * dpr, 0, Math.PI * 2); ctx.fill();
+        }
+        if (n.handleOut) {
+          const hx = tf.toScreenX(n.handleOut.x), hy = tf.toScreenY(n.handleOut.y);
+          ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(hx, hy); ctx.stroke();
+          ctx.beginPath(); ctx.arc(hx, hy, 3.8 * dpr, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#0284c7';
+        ctx.lineWidth = 1.6 * dpr;
+        ctx.fillRect(ax - 3.5 * dpr, ay - 3.5 * dpr, 7 * dpr, 7 * dpr);
+        ctx.strokeRect(ax - 3.5 * dpr, ay - 3.5 * dpr, 7 * dpr, 7 * dpr);
+      }
+      ctx.restore();
+    };
+
+    if (Array.isArray(state.dieline?.bezierPaths) && state.dieline.bezierPaths.length > 0) {
+      for (const bp of state.dieline.bezierPaths) {
+        drawBezierNodeControls(bp);
+      }
+    }
+
+    // 1c. Active Pen Bézier path draft & live curve preview
+    if (vectorDraft?.penPath) {
+      const bp = vectorDraft.penPath;
+      const strokeColor = bp.kind === 'fold' ? '#e5007d' : '#009ee3';
+      ctx.save();
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 1.8 * dpr;
+      const pts = VectorCAD.sampleBezierPathPoints(bp, 24);
+      if (pts.length >= 2) {
+        ctx.beginPath();
+        pts.forEach((pt, idx) => {
+          const sx = tf.toScreenX(pt.x), sy = tf.toScreenY(pt.y);
+          if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        });
+        ctx.stroke();
+      }
+      // Live preview curve from last node to cursor (when not currently dragging a handle)
+      if (!penDrag && vectorPointer && bp.nodes.length >= 1) {
+        const last = bp.nodes[bp.nodes.length - 1];
+        const c1 = last.handleOut || { x: last.x, y: last.y };
+        ctx.setLineDash([5 * dpr, 4 * dpr]);
+        ctx.beginPath();
+        ctx.moveTo(tf.toScreenX(last.x), tf.toScreenY(last.y));
+        ctx.bezierCurveTo(
+          tf.toScreenX(c1.x), tf.toScreenY(c1.y),
+          tf.toScreenX(vectorPointer.x), tf.toScreenY(vectorPointer.y),
+          tf.toScreenX(vectorPointer.x), tf.toScreenY(vectorPointer.y)
+        );
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+      drawBezierNodeControls(bp);
+    }
+
     if (!vectorPointer) return;
+
+    // 1d. Fill tool hover preview
+    if (vectorTool === 'fill') {
+      const region = findClosedRegionAtPoint(state.dieline, vectorPointer);
+      if (region && Array.isArray(region.polygon) && region.polygon.length >= 3) {
+        ctx.save();
+        ctx.beginPath();
+        region.polygon.forEach((pt, idx) => {
+          const sx = tf.toScreenX(pt.x), sy = tf.toScreenY(pt.y);
+          if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        });
+        ctx.closePath();
+        for (const hole of (region.holes || [])) {
+          hole.forEach((pt, idx) => {
+            const sx = tf.toScreenX(pt.x), sy = tf.toScreenY(pt.y);
+            if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+          });
+          ctx.closePath();
+        }
+        ctx.fillStyle = document.getElementById('vector-fill-color')?.value || '#38bdf8';
+        ctx.globalAlpha = 0.28;
+        ctx.fill('evenodd');
+        ctx.globalAlpha = 0.9;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5 * dpr;
+        ctx.setLineDash([4 * dpr, 3 * dpr]);
+        ctx.stroke();
+        ctx.restore();
+      }
+      return;
+    }
 
     // 2. Magnetic Snap Marker
     if (vectorPointer.snapped) {
@@ -6783,7 +7102,7 @@
     if (toggleBtnEl) toggleBtnEl.onclick = () => toggle(!vectorEditing);
     const closeBtnEl = document.getElementById('vector-close');
     if (closeBtnEl) closeBtnEl.onclick = () => toggle(false);
-    for(const tool of ['select','dimension','line','rect','circle','handle','guide','parallel','extend','trim','chamfer','fillet','scale','erase','erase-partial']) {
+    for(const tool of ['select','dimension','line','pen','rect','circle','handle','fill','guide','parallel','extend','trim','chamfer','fillet','scale','erase','erase-partial']) {
       const btn = document.getElementById('vector-tool-'+tool);
       if (btn) btn.onclick = () => {
         if (!vectorEditing) toggle(true);
@@ -6791,8 +7110,72 @@
       };
     }
 
+    const finishActivePenPath = (closeShape = false) => {
+      if (vectorDraft?.penPath) {
+        const path = vectorDraft.penPath;
+        if (closeShape && path.nodes.length >= 3) path.closed = true;
+        vectorDraft = null;
+        penDrag = null;
+        if (path.nodes.length >= 2) {
+          commitPenPath(path);
+          vectorMessage(path.closed
+            ? 'Figura Bézier cerrada. Arrastra sus manejadores para ajustarla.'
+            : 'Trazo Bézier terminado. Arrastra sus manejadores para ajustarlo.');
+        } else {
+          render2FDieline();
+        }
+      }
+    };
+    const btnPenFinish = document.getElementById('vector-btn-pen-finish');
+    if (btnPenFinish) btnPenFinish.onclick = () => finishActivePenPath(false);
+    const btnPenClose = document.getElementById('vector-btn-pen-close');
+    if (btnPenClose) btnPenClose.onclick = () => finishActivePenPath(true);
+
+    // Herramienta Fill: selector de color, muestras rápidas y borrar rellenos
+    const fillColorInp = document.getElementById('vector-fill-color');
+    const syncFillSwatchActive = (hex) => {
+      if (typeof document.querySelectorAll !== 'function') return;
+      document.querySelectorAll('.vector-fill-swatch').forEach(sw => {
+        sw.classList.toggle('active', String(sw.dataset.fillColor || '').toLowerCase() === String(hex || '').toLowerCase());
+      });
+    };
+    if (fillColorInp) {
+      fillColorInp.oninput = () => {
+        syncFillSwatchActive(fillColorInp.value);
+        render2FDieline();
+      };
+    }
+    if (typeof document.querySelectorAll === 'function') {
+      document.querySelectorAll('.vector-fill-swatch').forEach(sw => {
+        sw.onclick = () => {
+          const col = sw.dataset.fillColor;
+          if (fillColorInp && col) fillColorInp.value = col;
+          syncFillSwatchActive(col);
+          render2FDieline();
+        };
+      });
+    }
+    const btnFillClear = document.getElementById('vector-btn-fill-clear');
+    if (btnFillClear) {
+      btnFillClear.onclick = () => {
+        if (!state.dieline?.regionFills?.length) {
+          vectorMessage('No hay rellenos que borrar.');
+          return;
+        }
+        recordUndoState();
+        state.dieline.regionFills = [];
+        markModelModified();
+        render2FDieline();
+        vectorMessage('Todos los rellenos eliminados.');
+      };
+    }
+
     const releaseActiveToolWithEsc = () => {
+      if (vectorDraft?.penPath && vectorDraft.penPath.nodes.length >= 2) {
+        commitPenPath(vectorDraft.penPath);
+      }
       vectorDraft = null;
+      penDrag = null;
       vectorSelection = null;
       boxSelect = null;
       boxSelectCandidate = null;
@@ -7272,6 +7655,12 @@
     window.addEventListener('keydown', e => {
       const activeTag = document.activeElement ? document.activeElement.tagName : '';
       const isTypingInInput = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+
+      if (e.key === 'Enter' && vectorEditing && vectorTool === 'pen' && vectorDraft?.penPath && !isTypingInInput) {
+        e.preventDefault();
+        finishActivePenPath(false);
+        return;
+      }
 
       if (e.key === 'Escape') {
         if (vectorEditing || vectorTool !== 'select' || vectorDraft || vectorSelection) {
