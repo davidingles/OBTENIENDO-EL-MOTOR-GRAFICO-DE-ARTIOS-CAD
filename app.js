@@ -6261,7 +6261,8 @@
 
   function vectorCanvasClick(e) {
     if(!state.dieline)return;
-    const canvas=e.currentTarget;
+    const canvas=e.currentTarget||document.getElementById('canvas-2d');
+    if(!canvas)return;
     let p=vectorWorldPoint(e,canvas,true),raw=vectorWorldPoint(e,canvas);
     const rect=canvas.getBoundingClientRect(),tf=get2DTransform(canvas,getCanvasBounds(state.dieline));
     const hitTol=10*canvas.width/rect.width/tf.scale;
@@ -6807,7 +6808,7 @@
       ctx.restore();
     }
 
-    // B. Highlight multi-segment selection
+    // B. Highlight multi-segment or single-line selection with cyan glow (igual que la selección por rectángulo)
     if (vectorSelection?.type === 'multi' && vectorSelection?.items?.length) {
       ctx.save();
       ctx.strokeStyle = '#00e5ff';
@@ -6824,6 +6825,22 @@
         }
       }
       ctx.restore();
+    } else if (vectorSelection?.type === 'line') {
+      const segs = VectorCAD.getReferenceSegments(state.dieline, vectorSelection);
+      if (segs.length) {
+        ctx.save();
+        ctx.strokeStyle = '#00e5ff';
+        ctx.lineWidth = 2.8 * dpr;
+        ctx.shadowColor = 'rgba(0, 229, 255, 0.75)';
+        ctx.shadowBlur = 8 * dpr;
+        for (const seg of segs) {
+          ctx.beginPath();
+          ctx.moveTo(tf.toScreenX(seg.x1), tf.toScreenY(seg.y1));
+          ctx.lineTo(tf.toScreenX(seg.x2), tf.toScreenY(seg.y2));
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
     }
 
     // 0. Render dragging hole ghost
