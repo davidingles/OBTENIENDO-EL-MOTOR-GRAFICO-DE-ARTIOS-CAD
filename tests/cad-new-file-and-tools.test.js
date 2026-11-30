@@ -34,9 +34,13 @@ test('HTML incluye herramientas Rectángulo y Guía, modal horizontal inferior y
   assert.match(html, /id="vector-guide-angle"/);
   assert.doesNotMatch(html, /id="vector-btn-add-guide"/);
   assert.match(html, /id="vector-line-len"[\s\S]*?id="vector-line-angle"/);
-  assert.match(html, /id="vector-tool-move"[^>]*>.*Mover/);
+  assert.match(html, /id="vector-tool-move"[^>]*title="[^"]*Atajo: G[^"]*"[^>]*>.*Mover/);
   assert.match(html, /id="vector-modal-move-fields"/);
   assert.match(html, /id="vector-move-dist"/);
+  assert.match(html, /id="vector-move-copy-repeat"/);
+  assert.match(html, /id="vector-tool-smart-trim"[^>]*title="[^"]*Atajo: T[^"]*"[^>]*>.*Trim/);
+  assert.match(html, /id="vector-tool-cut-span"[^>]*title="[^"]*Atajo: X[^"]*"[^>]*>.*X/);
+  assert.match(html, /id="vector-tool-erase"[^>]*title="[^"]*Atajo: B[^"]*"[^>]*>.*Borrar/);
   assert.match(html, /id="vector-tool-pen"[^>]*>.*Pluma/);
   assert.match(html, /id="vector-tool-fill"[^>]*>.*Fill/);
   assert.match(html, /id="vector-modal-pen-fields"/);
@@ -241,4 +245,36 @@ test('VectorCAD Mover e imán a nodos Bézier: mueve líneas, guías y trazos B�
   assert.equal(bp.nodes[0].y, 30);
   assert.equal(bp.nodes[0].handleOut.x, 240);
   assert.equal(bp.nodes[0].handleOut.y, 0);
+});
+
+test('VectorCAD copyReference copia sin borrar el original y eraseSegmentSpan (X) borra solo el tramo entre cruces', () => {
+  let m = blankModel();
+  // Línea horizontal de x=0 a x=300 en y=50
+  m = VectorCAD.addLine(m, { x: 0, y: 50 }, { x: 300, y: 50 }, 'cut');
+  // Dos líneas verticales que la cruzan en x=100 y x=200
+  m = VectorCAD.addLine(m, { x: 100, y: 0 }, { x: 100, y: 100 }, 'cut');
+  m = VectorCAD.addLine(m, { x: 200, y: 0 }, { x: 200, y: 100 }, 'cut');
+
+  // 1. copyReference copia la línea horizontal desplazada +40 en Y conservando el original
+  const ref = VectorCAD.findNearestReference(m, { x: 50, y: 51 });
+  const copied = VectorCAD.copyReference(m, ref, 0, 40).model;
+  assert.equal(copied.cutSegments.length, 4);
+  assert.equal(copied.cutSegments[0].y1, 50);
+  assert.equal(copied.cutSegments[3].y1, 90);
+
+  // 2. eraseSegmentSpan (X) en el tramo central (x=150, y=50) borra SOLO [100..200] y conserva [0..100] y [200..300]
+  const resMid = VectorCAD.eraseSegmentSpan(m, { x: 150, y: 50 });
+  assert.equal(resMid.partial, true);
+  const horiz = resMid.model.cutSegments.filter(s => Math.abs(s.y1 - 50) < 0.01 && Math.abs(s.y2 - 50) < 0.01);
+  assert.equal(horiz.length, 2);
+  const xs = horiz.map(s => [Math.min(s.x1, s.x2), Math.max(s.x1, s.x2)]).sort((a, b) => a[0] - b[0]);
+  assert.ok(Math.abs(xs[0][0] - 0) < 0.01 && Math.abs(xs[0][1] - 100) < 0.01);
+  assert.ok(Math.abs(xs[1][0] - 200) < 0.01 && Math.abs(xs[1][1] - 300) < 0.01);
+
+  // 3. eraseSegmentSpan (X) en un vector sin cruces borra el vector completo
+  let m2 = blankModel();
+  m2 = VectorCAD.addLine(m2, { x: 0, y: 0 }, { x: 80, y: 0 }, 'cut');
+  const resFull = VectorCAD.eraseSegmentSpan(m2, { x: 40, y: 1 });
+  assert.equal(resFull.partial, false);
+  assert.equal(resFull.model.cutSegments.length, 0);
 });

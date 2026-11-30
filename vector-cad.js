@@ -420,6 +420,132 @@
     return {model:m,entityType:'segment'};
   }
 
+  function copyReference(model,ref,dx,dy){
+    if(!ref)throw Error('No hay ningún vector seleccionado para copiar.');
+    if(!Number.isFinite(dx)||!Number.isFinite(dy))throw Error('Desplazamiento no válido.');
+    const m=normalize(model);
+    if(ref.type==='guide'){
+      const g=(m.guides||[]).find(item=>item.id===ref.id);
+      if(!g)throw Error('No se encontró la guía a copiar.');
+      if(g.orientation==='h')return {model:addGuide(m,'h',g.pos+dy),entityType:'guide'};
+      if(g.orientation==='v')return {model:addGuide(m,'v',g.pos+dx),entityType:'guide'};
+      return {model:addGuide(m,'a',{x:g.x+dx,y:g.y+dy},g.angleDeg),entityType:'guide'};
+    }
+    const segs=list(m,ref.kind||'cut')||[];
+    const origGroup=(ref.type==='circle'&&ref.group)||segs[ref.index]?.vectorGroup||null;
+    const newGroup=(origGroup&&origGroup.startsWith('circle-')?'circle-':origGroup&&origGroup.startsWith('pen-')?'pen-':'copy-')+Date.now()+'-'+Math.random().toString(36).slice(2);
+    if(origGroup){
+      for(const kind of ['cut','fold']){
+        const src=(list(m,kind)||[]).filter(s=>s.vectorGroup===origGroup);
+        for(const s of src){
+          list(m,kind).push(line({x:s.x1+dx,y:s.y1+dy},{x:s.x2+dx,y:s.y2+dy},{type:kind==='fold'?'FOLD':'CUT',vectorGroup:newGroup,vectorCreated:true}));
+        }
+      }
+      if(Array.isArray(m.bezierPaths)){
+        const bp=m.bezierPaths.find(p=>p.id===origGroup);
+        if(bp&&Array.isArray(bp.nodes)){
+          m.bezierPaths.push({
+            id:newGroup,
+            kind:bp.kind,
+            closed:Boolean(bp.closed),
+            nodes:bp.nodes.map(n=>({
+              x:+(n.x+dx).toFixed(3),
+              y:+(n.y+dy).toFixed(3),
+              handleIn:n.handleIn?{x:+(n.handleIn.x+dx).toFixed(3),y:+(n.handleIn.y+dy).toFixed(3)}:null,
+              handleOut:n.handleOut?{x:+(n.handleOut.x+dx).toFixed(3),y:+(n.handleOut.y+dy).toFixed(3)}:null
+            }))
+          });
+        }
+      }
+      return {model:m,entityType:ref.type==='circle'?'circle':'group'};
+    }
+    const s=segs[ref.index];
+    if(!s)throw Error('No se encontró el trazo a copiar.');
+    list(m,ref.kind||'cut').push(line({x:s.x1+dx,y:s.y1+dy},{x:s.x2+dx,y:s.y2+dy},{type:ref.kind==='fold'?'FOLD':'CUT',vectorCreated:true}));
+    return {model:m,entityType:'segment'};
+  }
+
+  function eraseSegmentSpan(model,p){
+    const ref=findNearestReference(model,p);
+    if(!ref)throw Error('No hay ningún vector o guía cerca para borrar.');
+    if(ref.type==='guide'){
+      return {model:deleteGuide(model,ref.id),entityType:'guide',partial:false};
+    }
+    const m=normalize(model);
+    const kind=ref.kind||'cut';
+    const segList=list(m,kind);
+    const s=segList[ref.index];
+    if(!s)throw Error('No se encontró el trazo más cercano.');
+    const v={x:s.x2-s.x1,y:s.y2-s.y1};
+    const lenSq=v.x*v.x+v.y*v.y;
+    const len=Math.sqrt(lenSq);
+    if(len<1e-6){
+      segList.splice(ref.index,1);
+      return {model:m,entityType:'segment',partial:false};
+    }
+    // Recoger todas las intersecciones interiores t en (0, 1) con otros segmentos y guías
+    const cuts=[];
+    const tTol=Math.min(0.05,0.2/len);
+    for(const otherKind of ['cut','fold']){
+      const others=list(m,otherKind)||[];
+      for(let i=0;i<others.length;i++){
+        if(otherKind===kind&&i===ref.index)continue;
+        const o=others[i];
+        const w={x:o.x2-o.x1,y:o.y2-o.y1};
+        const hitI=intersection(a(s),v,a(o),w);
+        if(hitI&&hitI.t>tTol&&hitI.t<1-tTol&&hitI.u>=-1e-4&&hitI.u<=1+1e-4){
+          cuts.push(hitI.t);
+        }
+      }
+    }
+    for(const g of (m.guides||[])){
+      const def=guideLineDef(g);
+      const hitI=intersection(a(s),v,def.p,def.v);
+      if(hitI&&hitI.t>tTol&&hitI.t<1-tTol){
+        cuts.push(hitI.t);
+      }
+    }
+    // Deduplicar y ordenar cortes
+    cuts.sort((x,y)=>x-y);
+    const uniq=[];
+    for(const t of cuts){
+      if(!uniq.length||t-uniq[uniq.length-1]>1e-4)uniq.push(t);
+    }
+    // Si no atraviesa otros vectores, borrar el vector completo
+    if(uniq.length===0){
+      segList.splice(ref.index,1);
+      return {model:m,entityType:'segment',partial:false};
+    }
+    // Proyectar cursor sobre s para determinar qué tramo [tStart, tEnd] borrar
+    const tClick=Math.max(0,Math.min(1,((p.x-s.x1)*v.x+(p.y-s.y1)*v.y)/lenSq));
+    const stops=[0,...uniq,1];
+    let tStart=0,tEnd=1;
+    for(let i=0;i<stops.length-1;i++){
+      if(tClick>=stops[i]-1e-6&&tClick<=stops[i+1]+1e-6){
+        tStart=stops[i];
+        tEnd=stops[i+1];
+        break;
+      }
+    }
+    segList.splice(ref.index,1);
+    const extra={type:kind==='fold'?'FOLD':'CUT',vectorCreated:true};
+    if(tStart*len>=0.05){
+      segList.push(line(
+        {x:s.x1,y:s.y1},
+        {x:s.x1+tStart*v.x,y:s.y1+tStart*v.y},
+        extra
+      ));
+    }
+    if((1-tEnd)*len>=0.05){
+      segList.push(line(
+        {x:s.x1+tEnd*v.x,y:s.y1+tEnd*v.y},
+        {x:s.x2,y:s.y2},
+        extra
+      ));
+    }
+    return {model:m,entityType:'segment',partial:true};
+  }
+
   function deleteGuide(model,id){
     const m=normalize(model);
     m.guides=(Array.isArray(m.guides)?m.guides:[]).filter(g=>g.id!==id);
@@ -887,5 +1013,5 @@
     }
     return engine.enforceFlapLengthLimit(m);
   }
-  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,findNearestReference,parallelDistanceToPoint,parallelEntityPreview,addParallelEntity,parallelGuideParams,addParallelGuide,evalCubicBezier,sampleBezierPathPoints,upsertBezierPath,hitBezierControl,getReferenceSegments,moveReference,deleteGuide,clearGuides,collide,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
+  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,findNearestReference,parallelDistanceToPoint,parallelEntityPreview,addParallelEntity,parallelGuideParams,addParallelGuide,evalCubicBezier,sampleBezierPathPoints,upsertBezierPath,hitBezierControl,getReferenceSegments,moveReference,copyReference,eraseSegmentSpan,deleteGuide,clearGuides,collide,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
 });

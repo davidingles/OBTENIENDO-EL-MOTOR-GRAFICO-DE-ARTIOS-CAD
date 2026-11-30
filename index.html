@@ -762,23 +762,25 @@
           <span class="vector-bar-sep" aria-hidden="true"></span>
 
           <div class="vector-tools" role="group" aria-label="Herramientas de vectores">
-            <button id="vector-tool-select" type="button" class="active">↖ Seleccionar</button>
-            <button id="vector-tool-move" type="button" title="Mover el vector más cercano (atajo G sobre el canvas)">✥ Mover</button>
-            <button id="vector-tool-dimension" type="button">📏 Acotar</button>
-            <button id="vector-tool-line" type="button">╱ Línea</button>
-            <button id="vector-tool-pen" type="button" title="Pluma Bézier: clic para vértice, clic y arrastrar para manejadores de curva">✒ Pluma</button>
-            <button id="vector-tool-rect" type="button">▭ Rectángulo</button>
-            <button id="vector-tool-circle" type="button">◯ Círculo</button>
-            <button id="vector-tool-handle" type="button">⬭ Asa</button>
-            <button id="vector-tool-fill" type="button" title="Rellenar de color el interior de cualquier figura cerrada">🪣 Fill</button>
-            <button id="vector-tool-guide" type="button" title="Línea guía infinita horizontal, vertical o con ángulo">┼ Guía</button>
-            <button id="vector-tool-parallel" type="button" title="Crea una guía paralela a la línea, curva o guía más cercana">∥ Paralelo</button>
-            <button id="vector-tool-extend" type="button">↗ Extender</button>
-            <button id="vector-tool-trim" type="button">↙ Contraer</button>
-            <button id="vector-tool-chamfer" type="button">⌁ Chaflán</button>
-            <button id="vector-tool-fillet" type="button">◜ Radio</button>
-            <button id="vector-tool-scale" type="button">⤢ Escalar</button>
-            <button id="vector-tool-erase" type="button" title="Arrastra un rectángulo para borrar todas las líneas cruzadas por él">⌫ Borrar</button>
+            <button id="vector-tool-select" type="button" class="active" title="Seleccionar trazos, guías o cotas (Esc vuelve aquí)">↖ Seleccionar</button>
+            <button id="vector-tool-move" type="button" title="Mover o copiar el vector más cercano (Atajo: G sobre el canvas · Shift: ortogonal · Ctrl+Shift+S: copiar y repetir)">✥ Mover</button>
+            <button id="vector-tool-dimension" type="button" title="Acotar distancias ortogonales en X o Y">📏 Acotar</button>
+            <button id="vector-tool-line" type="button" title="Dibujar líneas encadenadas (Atajo: L sobre el canvas · Shift: ortogonal · Esc: terminar)">╱ Línea</button>
+            <button id="vector-tool-pen" type="button" title="Pluma Bézier: clic para vértice, clic+arrastrar para manejadores de curva (imán a extremos)">✒ Pluma</button>
+            <button id="vector-tool-rect" type="button" title="Dibujar rectángulo a mano (2 clics) o por ancho y alto exactos (Shift: cuadrado)">▭ Rectángulo</button>
+            <button id="vector-tool-circle" type="button" title="Dibujar círculo a mano (centro y borde) o por radio/diámetro exacto">◯ Círculo</button>
+            <button id="vector-tool-handle" type="button" title="Dibujar asa a mano (2 clics) o por medidas exactas">⬭ Asa</button>
+            <button id="vector-tool-fill" type="button" title="Rellenar de color el interior de cualquier figura cerrada (Alt+clic quita el relleno)">🪣 Fill</button>
+            <button id="vector-tool-guide" type="button" title="Línea guía infinita horizontal, vertical o con ángulo (Espacio: alterna Horizontal/Vertical)">┼ Guía</button>
+            <button id="vector-tool-parallel" type="button" title="Paralelo del mismo tipo (línea, círculo o guía): 1er clic referencia, 2º clic o teclear distancia (Ctrl+Shift+S: repetir)">∥ Paralelo</button>
+            <button id="vector-tool-smart-trim" type="button" title="Trim inteligente: extiende o contrae ambos extremos libres del vector más cercano hasta colisionar (Atajo: T sobre el canvas)">⇥ Trim</button>
+            <button id="vector-tool-cut-span" type="button" title="Borrar vector más cercano o solo el tramo entre cruces más próximo al cursor (Atajo: X sobre el canvas)">✕ X</button>
+            <button id="vector-tool-extend" type="button" title="Extender un extremo de una línea hasta el siguiente trazo">↗ Extender</button>
+            <button id="vector-tool-trim" type="button" title="Contraer un extremo de una línea hasta la primera intersección">↙ Contraer</button>
+            <button id="vector-tool-chamfer" type="button" title="Crear chaflán recto entre dos líneas que forman esquina">⌁ Chaflán</button>
+            <button id="vector-tool-fillet" type="button" title="Crear esquina redondeada con radio entre dos líneas">◜ Radio</button>
+            <button id="vector-tool-scale" type="button" title="Escalar el diseño o la selección por un factor">⤢ Escalar</button>
+            <button id="vector-tool-erase" type="button" title="Borrar líneas haciendo clic o arrastrando un rectángulo (Atajo: B sobre el canvas)">⌫ Borrar</button>
             <button id="vector-tool-erase-partial" type="button" title="Arrastra un rectángulo para borrar solo la parte de las líneas dentro del rectángulo">✂ Borrado parcial</button>
           </div>
 
@@ -996,10 +998,15 @@
             <label>Distancia (mm)
               <input id="vector-move-dist" type="text" inputmode="decimal" placeholder="Libre">
             </label>
+            <label class="vector-checkbox-label">
+              <input id="vector-move-copy-repeat" type="checkbox">
+              <span>Copiar y repetir</span>
+            </label>
+            <span id="vector-move-locked-badge" class="vector-parallel-locked-badge hidden"></span>
             <div class="vector-modal-actions">
-              <button id="vector-btn-apply-move" type="button" class="btn-primary-blue">Mover</button>
+              <button id="vector-btn-apply-move" type="button" class="btn-primary-blue">Aplicar</button>
             </div>
-            <p class="vector-modal-hint">Atajo <strong>G</strong> sobre el canvas agarra el vector más cercano. Clic: deposita libre · Escribir cifra + <strong>Enter</strong>: mueve esa distancia ortogonalmente hacia donde apunta el ratón.</p>
+            <p class="vector-modal-hint"><strong>G</strong>: agarra vector · <strong>Shift</strong>: ortogonal · Escribir cifra + <strong>Enter</strong>: distancia ortogonal · <strong>Ctrl+Shift+S</strong>: copiar y fijar distancia.</p>
           </div>
 
           <!-- Campos de Paralelo -->

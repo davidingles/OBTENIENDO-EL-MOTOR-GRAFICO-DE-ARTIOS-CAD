@@ -2772,6 +2772,7 @@
               y: vectorDraft.point.y + (dy >= 0 ? side : -side)
             };
           }
+          moveShiftHeld = Boolean(e.shiftKey);
           canvas.style.cursor = 'none';
           render2FDieline();
         }
@@ -5638,6 +5639,9 @@
   let guideOrientation = 'h';
   let parallelLockedDist = null;
   let lastParallelDist = null;
+  let moveCopyRepeatDist = null;
+  let lastMoveDist = null;
+  let moveShiftHeld = false;
   let lastCanvas2DMouse = { x: 0, y: 0, screenX: NaN, screenY: NaN, over: false };
   function commitPenPath(path) {
     if (!state.dieline || !path || !Array.isArray(path.nodes) || path.nodes.length < 2) return;
@@ -5702,6 +5706,20 @@
     }
     return cursor;
   }
+  function updateMoveLockedUI() {
+    const badge = document.getElementById('vector-move-locked-badge');
+    const copyChk = document.getElementById('vector-move-copy-repeat');
+    const isLocked = moveCopyRepeatDist !== null && moveCopyRepeatDist > 0;
+    if (copyChk) copyChk.checked = isLocked;
+    if (!badge) return;
+    if (isLocked) {
+      badge.textContent = `📋 Copiar ${moveCopyRepeatDist} mm`;
+      badge.classList?.remove?.('hidden');
+    } else {
+      badge.textContent = '';
+      badge.classList?.add?.('hidden');
+    }
+  }
   function updateParallelLockedUI() {
     const badge = document.getElementById('vector-parallel-locked-badge');
     const repeatChk = document.getElementById('vector-parallel-repeat');
@@ -5754,7 +5772,11 @@
     guideOrientation = 'h';
     parallelLockedDist = null;
     lastParallelDist = null;
+    moveCopyRepeatDist = null;
+    lastMoveDist = null;
+    moveShiftHeld = false;
     updateParallelLockedUI();
+    updateMoveLockedUI();
     document.getElementById('vector-btn-guide-h')?.classList?.add?.('active');
     document.getElementById('vector-btn-guide-v')?.classList?.remove?.('active');
   }
@@ -5894,6 +5916,7 @@
         modal.hidden = false;
         modalTitle.textContent = 'Mover (G)';
         if (moveFields) moveFields.hidden = false;
+        updateMoveLockedUI();
       } else if (vectorTool === 'parallel') {
         modal.hidden = false;
         modalTitle.textContent = 'Paralelo';
@@ -5910,13 +5933,22 @@
           const vv = document.getElementById('vector-value');
           if (cv && vv && document.activeElement !== cv) cv.value = vv.value;
         }
-      } else if (['extend', 'trim', 'erase', 'erase-partial'].includes(vectorTool)) {
+      } else if (['smart-trim', 'cut-span', 'extend', 'trim', 'erase', 'erase-partial'].includes(vectorTool)) {
         modal.hidden = false;
-        const titles = { extend: 'Extender', trim: 'Contraer', erase: 'Borrar', 'erase-partial': 'Borrado parcial' };
+        const titles = {
+          'smart-trim': 'Trim (T)',
+          'cut-span': 'X · Borrar tramo',
+          extend: 'Extender',
+          trim: 'Contraer',
+          erase: 'Borrar (B)',
+          'erase-partial': 'Borrado parcial'
+        };
         const hints = {
+          'smart-trim': 'Atajo T o clic: extiende o contrae ambos extremos libres del vector más cercano hasta colisionar con otro vector.',
+          'cut-span': 'Atajo X o clic: borra el vector más cercano o solo el tramo entre cruces más próximo al cursor.',
           extend: 'Pulsa cerca del extremo de una línea para extenderlo hasta el siguiente trazo.',
           trim: 'Pulsa cerca del extremo de una línea para contraerlo hasta la primera intersección.',
-          erase: 'Haz clic sobre una línea/guía o arrastra un rectángulo para borrar todas las líneas cruzadas.',
+          erase: 'Atajo B: haz clic sobre una línea/guía o arrastra un rectángulo para borrar todas las líneas cruzadas.',
           'erase-partial': 'Arrastra un rectángulo para borrar solo el tramo de líneas que quede dentro.'
         };
         modalTitle.textContent = titles[vectorTool];
@@ -6007,6 +6039,8 @@
       handle:'Pulsa dos esquinas para dibujar un asa a mano, o indica ancho y alto exactos.',
       guide:'Haz clic en el lienzo para colocar una línea guía infinita horizontal, vertical o con ángulo.',
       parallel:'Haz clic cerca de cualquier línea, curva o guía, indica la distancia y pulsa Enter. Ctrl+Shift+S fija la distancia.',
+      'smart-trim':'Trim (T): extiende o contrae ambos extremos libres del vector más cercano hasta colisionar con otro vector.',
+      'cut-span':'X: borra el vector más cercano, o solo el tramo entre cruces más próximo al cursor.',
       extend:'Pulsa cerca del extremo que quieres extender hasta el siguiente trazo.',
       trim:'Pulsa cerca del extremo que quieres contraer hasta la primera intersección interior.',
       chamfer:'Introduce la distancia y pulsa las dos líneas que forman la esquina.',
@@ -6026,7 +6060,7 @@
     }
     vectorRefreshControls();
   }
-  function computeMoveDelta(origin, cursor, fixedDist) {
+  function computeMoveDelta(origin, cursor, fixedDist, forceOrtho = false) {
     const rawDx = (cursor?.x ?? origin.x) - origin.x;
     const rawDy = (cursor?.y ?? origin.y) - origin.y;
     if (fixedDist !== null && fixedDist !== undefined && Number.isFinite(fixedDist) && fixedDist > 0) {
@@ -6034,6 +6068,12 @@
         return { dx: (rawDx >= 0 ? 1 : -1) * fixedDist, dy: 0, orthoAxis: 'x' };
       }
       return { dx: 0, dy: (rawDy >= 0 ? 1 : -1) * fixedDist, orthoAxis: 'y' };
+    }
+    if (forceOrtho) {
+      if (Math.abs(rawDx) >= Math.abs(rawDy)) {
+        return { dx: rawDx, dy: 0, orthoAxis: 'x' };
+      }
+      return { dx: 0, dy: rawDy, orthoAxis: 'y' };
     }
     return { dx: rawDx, dy: rawDy, orthoAxis: null };
   }
@@ -6051,29 +6091,37 @@
     };
     vectorPointer = pt;
     const distInp = document.getElementById('vector-move-dist');
-    if (distInp) distInp.value = '';
+    if (distInp && !(moveCopyRepeatDist > 0)) distInp.value = '';
     vectorRefreshControls();
-    vectorMessage('Vector agarrado. Mueve el ratón y haz clic para depositarlo libre, o escribe una distancia + Enter (movimiento ortogonal).');
+    vectorMessage(moveCopyRepeatDist > 0
+      ? `Vector agarrado (Copiar ${moveCopyRepeatDist} mm activo). Mueve el ratón en la dirección deseada y haz clic.`
+      : 'Vector agarrado. Clic: deposita libre (Shift: ortogonal) · Escribir cifra + Enter: distancia ortogonal · Ctrl+Shift+S: copiar y repetir.');
     return true;
   }
-  function applyActiveMove(clickPt = null) {
+  function applyActiveMove(clickPt = null, isCopyOverride = null, forceOrtho = false) {
     if (!state.dieline || !vectorDraft?.moveRef) return false;
+    const isCopy = isCopyOverride !== null ? Boolean(isCopyOverride) : Boolean(moveCopyRepeatDist !== null && moveCopyRepeatDist > 0);
     const typedDist = parseOptionalPositive('vector-move-dist');
+    const activeDist = typedDist || (moveCopyRepeatDist > 0 ? moveCopyRepeatDist : null);
     const cursor = clickPt || vectorDraft.lastCursor || vectorPointer || lastCanvas2DMouse;
-    const { dx, dy, orthoAxis } = computeMoveDelta(vectorDraft.origin, cursor, typedDist);
-    if (Math.hypot(dx, dy) < 1e-4) {
+    const { dx, dy, orthoAxis } = computeMoveDelta(vectorDraft.origin, cursor, activeDist, forceOrtho);
+    const movedDist = Math.hypot(dx, dy);
+    if (movedDist < 1e-4) {
       vectorDraft = null;
       const distInp = document.getElementById('vector-move-dist');
-      if (distInp) distInp.value = '';
+      if (distInp && !(moveCopyRepeatDist > 0)) distInp.value = '';
       render2FDieline();
       return false;
     }
-    const res = VectorCAD.moveReference(state.dieline, vectorDraft.moveRef, dx, dy);
+    lastMoveDist = +movedDist.toFixed(2);
+    const res = isCopy
+      ? VectorCAD.copyReference(state.dieline, vectorDraft.moveRef, dx, dy)
+      : VectorCAD.moveReference(state.dieline, vectorDraft.moveRef, dx, dy);
     vectorDraft = null;
     vectorSelection = null;
     const distInp = document.getElementById('vector-move-dist');
     if (distInp) {
-      distInp.value = '';
+      if (!(moveCopyRepeatDist > 0)) distInp.value = '';
       if (document.activeElement === distInp && typeof distInp.blur === 'function') distInp.blur();
     }
     if (res.entityType === 'guide') {
@@ -6084,10 +6132,58 @@
     } else {
       commitVectorEdit(res.model);
     }
+    const verb = isCopy ? 'copiado' : 'desplazado';
     vectorMessage(orthoAxis
-      ? `Vector desplazado ${Math.hypot(dx, dy).toFixed(1)} mm (${orthoAxis === 'x' ? 'horizontal' : 'vertical'}).`
-      : `Vector desplazado ΔX: ${dx.toFixed(1)} mm, ΔY: ${(-dy).toFixed(1)} mm.`);
+      ? `Vector ${verb} ${movedDist.toFixed(1)} mm (${orthoAxis === 'x' ? 'horizontal' : 'vertical'}).`
+      : `Vector ${verb} ΔX: ${dx.toFixed(1)} mm, ΔY: ${(-dy).toFixed(1)} mm.`);
     return true;
+  }
+  function applySmartTrimAtPoint(pt) {
+    if (!state.dieline || !pt) return false;
+    const hit = VectorCAD.hit(state.dieline, pt, Infinity);
+    if (!hit) {
+      vectorMessage('Trim: no hay ningún vector cercano.');
+      return false;
+    }
+    const res = DielineEngine.repairSingleSegmentEndpoints(
+      state.dieline.cutSegments,
+      state.dieline.foldSegments,
+      hit.kind,
+      hit.index
+    );
+    if (res.changed) {
+      const next = {
+        ...state.dieline,
+        cutSegments: res.cutSegments,
+        foldSegments: res.foldSegments
+      };
+      commitVectorEdit(next);
+      vectorMessage('Trim (T): vector ajustado por ambos extremos libres hasta colisionar.');
+      return true;
+    }
+    vectorMessage('Trim (T): el vector ya colisiona con exactitud o no tiene colisión alcanzable.');
+    return false;
+  }
+  function applyCutSpanAtPoint(pt) {
+    if (!state.dieline || !pt) return false;
+    try {
+      const res = VectorCAD.eraseSegmentSpan(state.dieline, pt);
+      vectorSelection = null;
+      if (res.entityType === 'guide') {
+        recordUndoState();
+        state.dieline = res.model;
+        markModelModified();
+        vectorRefreshControls();
+        vectorMessage('X: guía eliminada.');
+      } else {
+        commitVectorEdit(res.model);
+        vectorMessage(res.partial ? 'X: tramo entre cruces eliminado.' : 'X: vector completo eliminado.');
+      }
+      return true;
+    } catch (err) {
+      vectorMessage(err.message || String(err));
+      return false;
+    }
   }
 
   function vectorCanvasClick(e) {
@@ -6184,12 +6280,20 @@
         vectorMessage(`Cota ${dimType} (${len.toFixed(1)} mm) trazada y actualizada en Medidas.`);
         return;
       }
+      if (vectorTool === 'smart-trim') {
+        applySmartTrimAtPoint(raw);
+        return;
+      }
+      if (vectorTool === 'cut-span') {
+        applyCutSpanAtPoint(raw);
+        return;
+      }
       if (vectorTool === 'move') {
         if (!vectorDraft?.moveRef) {
           startMoveAtPoint(raw);
           return;
         }
-        applyActiveMove(p);
+        applyActiveMove(p, null, Boolean(e.shiftKey));
         return;
       }
       if (vectorTool === 'fill') {
@@ -6722,10 +6826,12 @@
             vectorDraft.lastCursor = { x: vectorPointer.x, y: vectorPointer.y };
           }
           const typedDist = parseOptionalPositive('vector-move-dist');
+          const activeDist = typedDist || (moveCopyRepeatDist > 0 ? moveCopyRepeatDist : null);
           const curPt = isEditingDist ? (vectorDraft.lastCursor || vectorPointer) : vectorPointer;
-          const { dx, dy, orthoAxis } = computeMoveDelta(vectorDraft.origin, curPt, typedDist);
+          const { dx, dy, orthoAxis } = computeMoveDelta(vectorDraft.origin, curPt, activeDist, moveShiftHeld);
 
-          ctx.strokeStyle = '#22c55e';
+          const isCopyMode = moveCopyRepeatDist !== null && moveCopyRepeatDist > 0;
+          ctx.strokeStyle = isCopyMode ? '#38bdf8' : '#22c55e';
           ctx.lineWidth = 1.8 * dpr;
           ctx.setLineDash([6 * dpr, 4 * dpr]);
           ctx.beginPath();
@@ -6741,11 +6847,12 @@
           }
           ctx.stroke();
           ctx.setLineDash([]);
-          ctx.fillStyle = '#4ade80';
+          ctx.fillStyle = isCopyMode ? '#38bdf8' : '#4ade80';
           ctx.font = 11.5 * dpr + 'px sans-serif';
+          const prefix = isCopyMode ? '📋 ' : '';
           const label = orthoAxis
-            ? `${orthoAxis === 'x' ? '↔' : '↕'} ${Math.hypot(dx, dy).toFixed(1)} mm`
-            : `ΔX ${dx.toFixed(1)} · ΔY ${(-dy).toFixed(1)} mm`;
+            ? `${prefix}${orthoAxis === 'x' ? '↔' : '↕'} ${Math.hypot(dx, dy).toFixed(1)} mm`
+            : `${prefix}ΔX ${dx.toFixed(1)} · ΔY ${(-dy).toFixed(1)} mm`;
           ctx.fillText(label, tf.toScreenX(vectorDraft.origin.x + dx) + 10 * dpr, tf.toScreenY(vectorDraft.origin.y + dy) - 8 * dpr);
         }
         ctx.restore();
@@ -7246,7 +7353,7 @@
     if (toggleBtnEl) toggleBtnEl.onclick = () => toggle(!vectorEditing);
     const closeBtnEl = document.getElementById('vector-close');
     if (closeBtnEl) closeBtnEl.onclick = () => toggle(false);
-    for(const tool of ['select','move','dimension','line','pen','rect','circle','handle','fill','guide','parallel','extend','trim','chamfer','fillet','scale','erase','erase-partial']) {
+    for(const tool of ['select','move','dimension','line','pen','rect','circle','handle','fill','guide','parallel','smart-trim','cut-span','extend','trim','chamfer','fillet','scale','erase','erase-partial']) {
       const btn = document.getElementById('vector-tool-'+tool);
       if (btn) btn.onclick = () => {
         if (!vectorEditing) toggle(true);
@@ -7254,9 +7361,57 @@
       };
     }
 
+    const toggleMoveCopyRepeat = (forceState = null) => {
+      const distInp = document.getElementById('vector-move-dist');
+      const isCurrentlyOn = moveCopyRepeatDist !== null && moveCopyRepeatDist > 0;
+      const nextOn = forceState === null ? !isCurrentlyOn : Boolean(forceState);
+      if (!nextOn) {
+        moveCopyRepeatDist = null;
+        updateMoveLockedUI();
+        render2FDieline();
+        vectorMessage('Copiar y repetir distancia desactivado en Mover.');
+        return;
+      }
+      const typed = parseOptionalPositive('vector-move-dist');
+      let liveDist = 0;
+      if (vectorDraft?.moveRef) {
+        const cur = vectorDraft.lastCursor || vectorPointer || lastCanvas2DMouse;
+        const { dx, dy } = computeMoveDelta(vectorDraft.origin, cur, typed, moveShiftHeld);
+        liveDist = Math.hypot(dx, dy);
+      }
+      const dist = typed || (liveDist >= 0.1 ? +liveDist.toFixed(2) : null) || lastMoveDist;
+      if (!dist || !(dist > 0)) {
+        updateMoveLockedUI();
+        vectorMessage('Mueve el ratón o escribe una distancia para copiar y repetir (Ctrl+Shift+S).');
+        return;
+      }
+      lastMoveDist = +dist.toFixed(2);
+      moveCopyRepeatDist = lastMoveDist;
+      if (distInp) distInp.value = String(moveCopyRepeatDist);
+      updateMoveLockedUI();
+      if (vectorDraft?.moveRef) {
+        applyActiveMove(null, true, moveShiftHeld);
+      } else {
+        if (document.activeElement === distInp && typeof distInp.blur === 'function') distInp.blur();
+        render2FDieline();
+        vectorMessage(`Copiar y repetir activado (${moveCopyRepeatDist} mm). Pulsa G o haz clic en un vector para copiar.`);
+      }
+    };
+
+    const moveCopyChk = document.getElementById('vector-move-copy-repeat');
+    if (moveCopyChk) {
+      moveCopyChk.onchange = () => toggleMoveCopyRepeat(moveCopyChk.checked);
+    }
+
     const moveDistInp = document.getElementById('vector-move-dist');
     if (moveDistInp) {
-      moveDistInp.oninput = () => render2FDieline();
+      moveDistInp.oninput = () => {
+        if (moveCopyRepeatDist !== null) {
+          const v = parseOptionalPositive('vector-move-dist');
+          if (v) { moveCopyRepeatDist = v; lastMoveDist = v; updateMoveLockedUI(); }
+        }
+        render2FDieline();
+      };
       moveDistInp.onkeydown = (e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
@@ -7826,11 +7981,21 @@
         return;
       }
 
-      // Ctrl + Shift + S: en herramienta Paralelo activa o desactiva 'Repetir distancia'
+      if (e.key === 'Shift' && vectorEditing && vectorTool === 'move' && vectorDraft?.moveRef) {
+        moveShiftHeld = true;
+        render2FDieline();
+      }
+
+      // Ctrl + Shift + S: en Paralelo activa/desactiva Repetir distancia; en Mover copia y fija la distancia para repetir
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 's' || e.key === 'S')) {
         if (vectorEditing && vectorTool === 'parallel') {
           e.preventDefault();
           toggleParallelRepeat();
+          return;
+        }
+        if (vectorEditing && vectorTool === 'move') {
+          e.preventDefault();
+          toggleMoveCopyRepeat();
           return;
         }
       }
@@ -7912,6 +8077,38 @@
         }
       }
 
+      // Tecla T: herramienta Trim inteligente sobre el vector más cercano al cursor
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 't' || e.key === 'T') && !isTypingInInput) {
+        if (lastCanvas2DMouse.over && state.dieline) {
+          e.preventDefault();
+          if (!vectorEditing) toggle(true);
+          setVectorTool('smart-trim');
+          applySmartTrimAtPoint({ x: lastCanvas2DMouse.x, y: lastCanvas2DMouse.y });
+          return;
+        }
+      }
+
+      // Tecla X: borra el vector más cercano o solo el tramo entre cruces más próximo al cursor
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'x' || e.key === 'X') && !isTypingInInput) {
+        if (lastCanvas2DMouse.over && state.dieline) {
+          e.preventDefault();
+          if (!vectorEditing) toggle(true);
+          setVectorTool('cut-span');
+          applyCutSpanAtPoint({ x: lastCanvas2DMouse.x, y: lastCanvas2DMouse.y });
+          return;
+        }
+      }
+
+      // Tecla B: activa la herramienta Borrar cuando el cursor está sobre el canvas
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'b' || e.key === 'B') && !isTypingInInput) {
+        if (lastCanvas2DMouse.over && state.dieline) {
+          e.preventDefault();
+          if (!vectorEditing) toggle(true);
+          setVectorTool('erase');
+          return;
+        }
+      }
+
       // Tecla L: activa herramienta Línea cuando el cursor está sobre el canvas
       if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'l' || e.key === 'L') && !isTypingInInput) {
         if (lastCanvas2DMouse.over && state.dieline) {
@@ -7962,6 +8159,12 @@
           e.stopPropagation();
           deleteCurrentVectorSelection();
         }
+      }
+    });
+    window.addEventListener('keyup', e => {
+      if (e.key === 'Shift' && moveShiftHeld) {
+        moveShiftHeld = false;
+        if (vectorEditing && vectorTool === 'move' && vectorDraft?.moveRef) render2FDieline();
       }
     });
     document.getElementById('vector-apply-kind').onclick=()=>{if(!vectorLine())return;try {const model=VectorCAD.classify(state.dieline,vectorSelection,document.getElementById('vector-kind').value==='fold'?'fold':'cut');vectorSelection=null;commitVectorEdit(model);}catch(error){vectorMessage(error.message);}};
