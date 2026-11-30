@@ -3039,8 +3039,8 @@
       }
     }
 
-    // 1. Rellenar caras detectadas del troquel
-    if (state.view2D.showFaces) {
+    // 1. Rellenar caras detectadas del troquel (no en modo dibujo libre archivo-nuevo)
+    if (state.view2D.showFaces && !model.isNewBlankFile) {
       const dimBaseFaceId = model.dimensionBaseFaceId ?? model.rootFaceId;
       const supportFaceId = model.rootFaceId;
       for (const face of model.faces) {
@@ -3152,14 +3152,18 @@
     // 5. Dibujar Flechas y Cotas (L, W, H) - Regidas por el switch de 3 estados (Ocultas, Principales, Todas)
     const dimMode = state.dimensionDisplayMode || 'main';
     if (state.showDimensions && state.view2D.showCota && dimMode !== 'none') {
-      if (dimMode === 'all' && (!model.outsideArrowData || !model.outsideArrowData.length)) {
-        model.outsideArrowData = DielineEngine.generateOutsideArrowData(model);
-      }
-      if (!model.sizeArrowData || !model.sizeArrowData.length) {
-        model.sizeArrowData = DielineEngine.generateSizeArrowData(model);
+      if (!model.isNewBlankFile) {
+        if (dimMode === 'all' && (!model.outsideArrowData || !model.outsideArrowData.length)) {
+          model.outsideArrowData = DielineEngine.generateOutsideArrowData(model);
+        }
+        if (!model.sizeArrowData || !model.sizeArrowData.length) {
+          model.sizeArrowData = DielineEngine.generateSizeArrowData(model);
+        }
       }
       let arrowList = [];
-      if (dimMode === 'main') {
+      if (model.isNewBlankFile) {
+        arrowList = (model.sizeArrowData || []).filter(sa => sa.isUserCreated);
+      } else if (dimMode === 'main') {
         arrowList = (model.sizeArrowData || []).filter(sa => ['L', 'W', 'H'].includes(sa.lineName) || sa.isMain || sa.isUserCreated);
       } else if (dimMode === 'all') {
         const seen = new Set();
@@ -3252,8 +3256,8 @@
       }
     }
 
-    // 6. Etiquetas de cada cara
-    if (state.view2D.showLabels && state.showAreaLabels !== false) {
+    // 6. Etiquetas de cada cara (no en modo dibujo libre archivo-nuevo)
+    if (state.view2D.showLabels && state.showAreaLabels !== false && !model.isNewBlankFile) {
       for (const face of model.faces) {
         const sx = tf.toScreenX(face.centroid.x);
         const sy = tf.toScreenY(face.centroid.y);
@@ -7305,6 +7309,27 @@
             distInp.select();
           }
           vectorMessage('Introduce la distancia (mm) y pulsa Enter.');
+          return;
+        }
+      }
+
+      // En Paralelo tras el 1er clic: teclear directamente un número escribe en Distancia (mm) sin pulsar Espacio
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && vectorEditing && vectorTool === 'parallel' && vectorDraft?.parallelRef && !isTypingInInput) {
+        if (/^[0-9.,]$/.test(e.key)) {
+          e.preventDefault();
+          const pt = vectorPointer || lastCanvas2DMouse;
+          if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+            vectorDraft.sidePoint = { x: pt.x, y: pt.y };
+          }
+          const distInp = document.getElementById('vector-parallel-dist');
+          if (distInp) {
+            distInp.value = e.key === ',' ? '.' : e.key;
+            distInp.focus();
+            if (typeof distInp.setSelectionRange === 'function') {
+              distInp.setSelectionRange(distInp.value.length, distInp.value.length);
+            }
+          }
+          render2FDieline();
           return;
         }
       }
