@@ -4643,6 +4643,7 @@
     // Limpiar editor de vectores e historial (listo para dibujar en archivo-nuevo)
     vectorEditing = true;
     vectorTool = 'select';
+    lastUsedVectorTool = null;
     vectorSelection = null;
     vectorDraft = null;
     vectorHistory = [];
@@ -5635,7 +5636,7 @@
 
   // Edits are applied to a private model snapshot until explicitly saved.
   let vectorEditing=false, vectorSelection=null;
-  let vectorTool='select', vectorDraft=null, vectorPointer=null, holeDrag=null, boxSelect=null, boxSelectCandidate=null, penDrag=null;
+  let vectorTool='select', lastUsedVectorTool=null, vectorDraft=null, vectorPointer=null, holeDrag=null, boxSelect=null, boxSelectCandidate=null, penDrag=null;
   let guideOrientation = 'h';
   let parallelLockedDist = null;
   let lastParallelDist = null;
@@ -6025,6 +6026,7 @@
     render2FDieline();
   }
   function setVectorTool(tool) {
+    if (tool && tool !== 'select') lastUsedVectorTool = tool;
     vectorTool=tool;vectorDraft=null;vectorPointer=null;state.toolMode='select';
     state.artworkEditing=false;artworkDrag=null;
     const help={
@@ -8000,26 +8002,27 @@
         }
       }
 
-      // Barra espaciadora: en Guía alterna Horizontal/Vertical; en Paralelo (tras 1er clic) enfoca el input de distancia
-      if ((e.key === ' ' || e.code === 'Space') && vectorEditing && !isTypingInInput) {
-        if (vectorTool === 'guide') {
+      // Barra espaciadora:
+      // - En Guía: alterna Horizontal / Vertical
+      // - Con cualquier otra herramienta activa: suelta la herramienta (igual que Esc)
+      // - Sin herramienta activa (Seleccionar): recupera la última herramienta utilizada
+      if ((e.key === ' ' || e.code === 'Space') && !isTypingInInput) {
+        if (vectorEditing && vectorTool === 'guide') {
           e.preventDefault();
           setGuideOrientation(guideOrientation === 'h' ? 'v' : 'h');
           vectorMessage(`Guía cambiada a ${guideOrientation === 'h' ? 'Horizontal' : 'Vertical'}.`);
           return;
         }
-        if (vectorTool === 'parallel' && vectorDraft?.parallelRef) {
+        if (vectorEditing && vectorTool !== 'select') {
           e.preventDefault();
-          const pt = vectorPointer || lastCanvas2DMouse;
-          if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
-            vectorDraft.sidePoint = { x: pt.x, y: pt.y };
-          }
-          const distInp = document.getElementById('vector-parallel-dist');
-          if (distInp) {
-            distInp.focus();
-            distInp.select();
-          }
-          vectorMessage('Introduce la distancia (mm) y pulsa Enter.');
+          releaseActiveToolWithEsc();
+          return;
+        }
+        if (lastUsedVectorTool && state.dieline) {
+          e.preventDefault();
+          if (!vectorEditing) toggle(true);
+          setVectorTool(lastUsedVectorTool);
+          vectorMessage(`Herramienta anterior recuperada (${lastUsedVectorTool}).`);
           return;
         }
       }
