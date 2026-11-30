@@ -894,7 +894,10 @@
             <label>Longitud (mm)
               <input id="vector-line-len" type="text" inputmode="decimal" placeholder="Libre">
             </label>
-            <p class="vector-modal-hint">Clic inicio y fin para trazar libre, o indica longitud fija. <strong>Mayús</strong>: ortogonal.</p>
+            <label>Ángulo (°)
+              <input id="vector-line-angle" type="text" inputmode="decimal" placeholder="Libre">
+            </label>
+            <p class="vector-modal-hint">Clic inicio y fin para trazar libre, o indica longitud/ángulo (1 uso). Atajo: <strong>L</strong>. <strong>Mayús</strong>: ortogonal.</p>
           </div>
 
           <!-- Campos de Rectángulo -->
@@ -939,14 +942,13 @@
               <button id="vector-btn-guide-h" type="button" class="btn-dim-chip active" data-guide-orient="h">— Horizontal</button>
               <button id="vector-btn-guide-v" type="button" class="btn-dim-chip" data-guide-orient="v">| Vertical</button>
             </div>
-            <label id="vector-guide-pos-label">Posición Y (mm)
-              <input id="vector-guide-pos" type="text" inputmode="decimal" placeholder="Libre">
+            <label id="vector-guide-angle-label">Ángulo (°)
+              <input id="vector-guide-angle" type="text" inputmode="decimal" placeholder="Libre">
             </label>
             <div class="vector-modal-actions">
-              <button id="vector-btn-add-guide" type="button" class="btn-primary-blue">Colocar</button>
               <button id="vector-btn-clear-guides" type="button" class="btn-danger-outline">Borrar guías</button>
             </div>
-            <p class="vector-modal-hint">Haz clic en el lienzo para colocar una guía infinita o indica su coordenada exacta.</p>
+            <p class="vector-modal-hint">Haz clic en el lienzo para colocar la guía. <strong>Espacio</strong>: alterna Horizontal / Vertical.</p>
           </div>
 
           <!-- Campos de Agujero / Asa seleccionada (Mover, Copiar, Medidas) -->

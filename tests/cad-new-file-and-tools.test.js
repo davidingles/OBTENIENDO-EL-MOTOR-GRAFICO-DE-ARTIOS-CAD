@@ -31,6 +31,9 @@ test('HTML incluye herramientas Rectángulo y Guía, modal horizontal inferior y
   assert.match(html, /id="vector-tool-guide"[^>]*>.*Guía/);
   assert.match(html, /id="vector-modal-rect-fields"/);
   assert.match(html, /id="vector-modal-guide-fields"/);
+  assert.match(html, /id="vector-guide-angle"/);
+  assert.doesNotMatch(html, /id="vector-btn-add-guide"/);
+  assert.match(html, /id="vector-line-len"[\s\S]*?id="vector-line-angle"/);
   assert.match(html, /id="unsaved-changes-dialog"/);
 
   // El modal debe estar dentro de canvas-2d-stage (parte inferior del canvas)
@@ -95,4 +98,23 @@ test('VectorCAD.rebuild permite vaciar todos los trazos en archivo-nuevo sin err
   assert.equal(rebuilt.cutSegments.length, 0);
   assert.equal(rebuilt.isNewBlankFile, true);
   assert.deepEqual(rebuilt.bounds, m0.viewportBounds);
+});
+
+test('VectorCAD guías con ángulo: añadir, detectar e imantar a guía inclinada e intersección', () => {
+  let m = blankModel();
+  m = VectorCAD.addGuide(m, 'a', { x: 0, y: 0 }, 45);
+  m = VectorCAD.addGuide(m, 'h', -100);
+  assert.equal(m.guides.length, 2);
+  assert.equal(m.guides[0].orientation, 'a');
+  assert.equal(m.guides[0].angleDeg, 45);
+
+  // En coordenadas canvas (Y hacia abajo), 45° hacia arriba pasa por (100, -100)
+  const hit = VectorCAD.hitGuide(m, { x: 100, y: -99 }, 5);
+  assert.ok(hit && hit.type === 'guide');
+
+  const snapInter = VectorCAD.snap(m, { x: 101.5, y: -99 }, 5);
+  assert.equal(snapInter.snapped, true);
+  assert.equal(snapInter.snapType, 'endpoint');
+  assert.ok(Math.abs(snapInter.x - 100) < 0.01);
+  assert.ok(Math.abs(snapInter.y - (-100)) < 0.01);
 });

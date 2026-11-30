@@ -2981,8 +2981,9 @@
       ctx.restore();
     }
 
-    // Líneas guía infinitas (color tenue)
+    // Líneas guía infinitas (color tenue: horizontal, vertical o con ángulo)
     if (Array.isArray(model.guides) && model.guides.length > 0) {
+      const diag = Math.hypot(canvas.width, canvas.height) + 200;
       ctx.save();
       for (const g of model.guides) {
         const isSelGuide = vectorSelection?.type === 'guide' && vectorSelection.id === g.id;
@@ -2994,10 +2995,18 @@
           const sy = tf.toScreenY(g.pos);
           ctx.moveTo(0, sy);
           ctx.lineTo(canvas.width, sy);
-        } else {
+        } else if (g.orientation === 'v') {
           const sx = tf.toScreenX(g.pos);
           ctx.moveTo(sx, 0);
           ctx.lineTo(sx, canvas.height);
+        } else {
+          const rad = (Number(g.angleDeg) || 0) * Math.PI / 180;
+          const dx = Math.cos(rad);
+          const dy = -Math.sin(rad);
+          const sx = tf.toScreenX(Number(g.x) || 0);
+          const sy = tf.toScreenY(Number(g.y) || 0);
+          ctx.moveTo(sx - dx * diag, sy - dy * diag);
+          ctx.lineTo(sx + dx * diag, sy + dy * diag);
         }
         ctx.stroke();
       }
@@ -4475,6 +4484,8 @@
     vectorDraft = null;
     vectorHistory = [];
     vectorRedo = [];
+    if (typeof resetVectorToolInputs === 'function') resetVectorToolInputs();
+    if (typeof setVectorTool === 'function') setVectorTool('select');
     const toolModal = document.getElementById('vector-tool-modal');
     if (toolModal) toolModal.hidden = true;
     const vecSel = document.getElementById('vector-selection');
@@ -5467,6 +5478,65 @@
     const val = Number(raw);
     return Number.isFinite(val) && val > 0 ? val : null;
   }
+  function parseOptionalFinite(id) {
+    const raw = String(document.getElementById(id)?.value ?? '').trim().replace(',', '.');
+    if (!raw) return null;
+    const val = Number(raw);
+    return Number.isFinite(val) ? val : null;
+  }
+  function computeLineEndPoint(start, cursor, fixedLen, fixedAngleDeg) {
+    if (fixedAngleDeg !== null && fixedAngleDeg !== undefined && Number.isFinite(fixedAngleDeg)) {
+      const rad = fixedAngleDeg * Math.PI / 180;
+      const ux = Math.cos(rad);
+      const uy = -Math.sin(rad);
+      if (fixedLen > 0) {
+        return { x: start.x + ux * fixedLen, y: start.y + uy * fixedLen };
+      }
+      const proj = (cursor.x - start.x) * ux + (cursor.y - start.y) * uy;
+      return { x: start.x + ux * proj, y: start.y + uy * proj };
+    }
+    if (fixedLen > 0) {
+      const ang = Math.atan2(cursor.y - start.y, cursor.x - start.x);
+      return { x: start.x + Math.cos(ang) * fixedLen, y: start.y + Math.sin(ang) * fixedLen };
+    }
+    return cursor;
+  }
+  function resetVectorToolInputs() {
+    const clearIds = [
+      'vector-line-len',
+      'vector-line-angle',
+      'vector-rect-width',
+      'vector-rect-height',
+      'vector-circle-radius',
+      'vector-circle-diam',
+      'vector-handle-width',
+      'vector-handle-height',
+      'vector-handle-radius',
+      'vector-guide-angle',
+      'vector-scale-origin'
+    ];
+    for (const id of clearIds) {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    }
+    const defaults = [
+      ['vector-hole-dx', '0'],
+      ['vector-hole-dy', '0'],
+      ['vector-box-xy', '-20 0'],
+      ['vector-scale-factor', '1'],
+      ['vector-value', '5'],
+      ['vector-kind', 'cut']
+    ];
+    for (const [id, val] of defaults) {
+      const el = document.getElementById(id);
+      if (el) el.value = val;
+    }
+    const boxCopy = document.getElementById('vector-box-is-copy');
+    if (boxCopy) boxCopy.checked = false;
+    guideOrientation = 'h';
+    document.getElementById('vector-btn-guide-h')?.classList?.add?.('active');
+    document.getElementById('vector-btn-guide-v')?.classList?.remove?.('active');
+  }
   function vectorInside(p, poly) {
     let inside=false;
     for(let i=0,j=poly.length-1;i<poly.length;j=i++) { const a=poly[i],b=poly[j]; if ((a.y>p.y)!==(b.y>p.y) && p.x<(b.x-a.x)*(p.y-a.y)/(b.y-a.y)+a.x) inside=!inside; }
@@ -5771,14 +5841,23 @@
         return;
       }
       if (vectorTool === 'guide') {
-        const pos = guideOrientation === 'h' ? p.y : p.x;
-        const model = VectorCAD.addGuide(state.dieline, guideOrientation, pos);
+        const customAngle = parseOptionalFinite('vector-guide-angle');
+        let model;
+        let msg;
+        if (customAngle !== null) {
+          model = VectorCAD.addGuide(state.dieline, 'a', p, customAngle);
+          msg = `Guía a ${customAngle}° colocada en (${p.x.toFixed(1)}, ${p.y.toFixed(1)}).`;
+        } else {
+          const pos = guideOrientation === 'h' ? p.y : p.x;
+          model = VectorCAD.addGuide(state.dieline, guideOrientation, pos);
+          msg = `Guía ${guideOrientation === 'h' ? 'horizontal (Y=' : 'vertical (X='}${pos.toFixed(1)} mm) colocada.`;
+        }
         vectorDraft = null; vectorSelection = null;
         recordUndoState();
         state.dieline = model;
         markModelModified();
         vectorRefreshControls();
-        vectorMessage(`Guía ${guideOrientation === 'h' ? 'horizontal (Y=' : 'vertical (X='}${pos.toFixed(1)} mm) colocada.`);
+        vectorMessage(msg);
         return;
       }
       if (vectorTool === 'rect') {
@@ -5860,6 +5939,7 @@
       }
       if (vectorTool === 'line') {
         const fixedLen = parseOptionalPositive('vector-line-len') || 0;
+        const fixedAngle = parseOptionalFinite('vector-line-angle');
         if (!vectorDraft) {
           vectorDraft = { point: p };
           vectorPointer = p;
@@ -5867,13 +5947,14 @@
           render2FDieline();
           return;
         }
-        let endP = p;
-        if (fixedLen > 0) {
-          const ang = Math.atan2(p.y - vectorDraft.point.y, p.x - vectorDraft.point.x);
-          endP = { x: vectorDraft.point.x + Math.cos(ang) * fixedLen, y: vectorDraft.point.y + Math.sin(ang) * fixedLen };
-        }
+        const endP = computeLineEndPoint(vectorDraft.point, p, fixedLen, fixedAngle);
         const model = VectorCAD.addLine(state.dieline, vectorDraft.point, endP, kind);
         vectorDraft = null; vectorSelection = null;
+        // Longitud y ángulo son de un solo uso: limpiar tras trazar la línea
+        const lenInp = document.getElementById('vector-line-len');
+        const angInp = document.getElementById('vector-line-angle');
+        if (lenInp) lenInp.value = '';
+        if (angInp) angInp.value = '';
         commitVectorEdit(model);
         return;
       }
@@ -6083,28 +6164,40 @@
       ctx.restore();
     }
 
-    // 3. Guide Tool infinite preview
+    // 3. Guide Tool infinite preview (horizontal, vertical o ángulo personalizado)
     if (vectorTool === 'guide') {
       const q = vectorPointer;
+      const customAngle = parseOptionalFinite('vector-guide-angle');
       ctx.save();
       ctx.strokeStyle = 'rgba(148, 197, 255, 0.55)';
       ctx.lineWidth = 1.2 * dpr;
       ctx.setLineDash([8 * dpr, 6 * dpr]);
       ctx.beginPath();
-      if (guideOrientation === 'h') {
+      let label;
+      if (customAngle !== null) {
+        const rad = customAngle * Math.PI / 180;
+        const dx = Math.cos(rad);
+        const dy = -Math.sin(rad);
+        const diag = Math.hypot(ctx.canvas.width, ctx.canvas.height) + 200;
+        const sx = tf.toScreenX(q.x), sy = tf.toScreenY(q.y);
+        ctx.moveTo(sx - dx * diag, sy - dy * diag);
+        ctx.lineTo(sx + dx * diag, sy + dy * diag);
+        label = `Guía ${customAngle}°`;
+      } else if (guideOrientation === 'h') {
         const sy = tf.toScreenY(q.y);
         ctx.moveTo(0, sy);
         ctx.lineTo(ctx.canvas.width, sy);
+        label = `Guía Y = ${q.y.toFixed(1)} mm`;
       } else {
         const sx = tf.toScreenX(q.x);
         ctx.moveTo(sx, 0);
         ctx.lineTo(sx, ctx.canvas.height);
+        label = `Guía X = ${q.x.toFixed(1)} mm`;
       }
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.fillStyle = '#93c5fd';
       ctx.font = 11 * dpr + 'px sans-serif';
-      const label = guideOrientation === 'h' ? `Guía Y = ${q.y.toFixed(1)} mm` : `Guía X = ${q.x.toFixed(1)} mm`;
       ctx.fillText(label, tf.toScreenX(q.x) + 10 * dpr, tf.toScreenY(q.y) - 8 * dpr);
       ctx.restore();
       return;
@@ -6301,10 +6394,8 @@
     let q = vectorPointer;
     if (vectorTool === 'line') {
       const fixedLen = parseOptionalPositive('vector-line-len') || 0;
-      if (fixedLen > 0) {
-        const ang = Math.atan2(q.y - p.y, q.x - p.x);
-        q = { x: p.x + Math.cos(ang) * fixedLen, y: p.y + Math.sin(ang) * fixedLen };
-      }
+      const fixedAngle = parseOptionalFinite('vector-line-angle');
+      q = computeLineEndPoint(p, q, fixedLen, fixedAngle);
     }
     ctx.save();
     ctx.strokeStyle = document.getElementById('vector-kind').value === 'fold' ? '#e5007d' : '#009ee3';
@@ -6317,7 +6408,12 @@
     ctx.setLineDash([]);
     ctx.fillStyle = ctx.strokeStyle;
     ctx.font = 12 * dpr + 'px sans-serif';
-    ctx.fillText((vectorTool === 'circle' ? 'R ' : '') + Math.hypot(q.x - p.x, q.y - p.y).toFixed(2) + ' mm', tf.toScreenX(q.x) + 8 * dpr, tf.toScreenY(q.y) - 8 * dpr);
+    const distMm = Math.hypot(q.x - p.x, q.y - p.y);
+    const degLive = ((Math.atan2(-(q.y - p.y), q.x - p.x) * 180 / Math.PI) + 360) % 360;
+    const draftLabel = vectorTool === 'circle'
+      ? `R ${distMm.toFixed(2)} mm`
+      : `${distMm.toFixed(2)} mm · ${degLive.toFixed(1)}°`;
+    ctx.fillText(draftLabel, tf.toScreenX(q.x) + 8 * dpr, tf.toScreenY(q.y) - 8 * dpr);
     ctx.restore();
   }
   function displayVectorModel(model) {
@@ -6477,49 +6573,30 @@
       };
     }
 
-    // Herramienta Guía infinita (Horizontal / Vertical + colocación exacta + borrar guías)
+    // Herramienta Guía infinita (Horizontal / Vertical / Ángulo + borrar guías)
     const setGuideOrientation = (orient) => {
       guideOrientation = orient === 'v' ? 'v' : 'h';
+      const angInp = document.getElementById('vector-guide-angle');
+      if (angInp) angInp.value = '';
       document.getElementById('vector-btn-guide-h')?.classList.toggle('active', guideOrientation === 'h');
       document.getElementById('vector-btn-guide-v')?.classList.toggle('active', guideOrientation === 'v');
-      const posLabel = document.getElementById('vector-guide-pos-label');
-      if (posLabel && posLabel.firstChild) {
-        posLabel.firstChild.textContent = guideOrientation === 'h' ? 'Posición Y (mm) ' : 'Posición X (mm) ';
-      }
       render2FDieline();
     };
     const btnGuideH = document.getElementById('vector-btn-guide-h');
     if (btnGuideH) btnGuideH.onclick = () => setGuideOrientation('h');
     const btnGuideV = document.getElementById('vector-btn-guide-v');
     if (btnGuideV) btnGuideV.onclick = () => setGuideOrientation('v');
-    const applyTypedGuide = () => {
-      if (!state.dieline) return;
-      const raw = String(document.getElementById('vector-guide-pos')?.value ?? '').trim().replace(',', '.');
-      if (!raw) {
-        vectorMessage('Haz clic en el lienzo o indica una coordenada en mm para la guía.');
-        return;
-      }
-      const pos = Number(raw);
-      if (!Number.isFinite(pos)) {
-        vectorMessage('Coordenada de guía no válida.');
-        return;
-      }
-      try {
-        recordUndoState();
-        state.dieline = VectorCAD.addGuide(state.dieline, guideOrientation, pos);
-        markModelModified();
-        vectorRefreshControls();
-        vectorMessage(`Guía ${guideOrientation === 'h' ? 'horizontal (Y=' : 'vertical (X='}${pos.toFixed(1)} mm) colocada.`);
-      } catch (err) {
-        vectorMessage(err.message || String(err));
-      }
+    const guideAngleInp = document.getElementById('vector-guide-angle');
+    if (guideAngleInp) guideAngleInp.oninput = () => {
+      const hasAngle = parseOptionalFinite('vector-guide-angle') !== null;
+      document.getElementById('vector-btn-guide-h')?.classList.toggle('active', !hasAngle && guideOrientation === 'h');
+      document.getElementById('vector-btn-guide-v')?.classList.toggle('active', !hasAngle && guideOrientation === 'v');
+      render2FDieline();
     };
-    const btnAddGuide = document.getElementById('vector-btn-add-guide');
-    if (btnAddGuide) btnAddGuide.onclick = applyTypedGuide;
-    const guidePosInp = document.getElementById('vector-guide-pos');
-    if (guidePosInp) guidePosInp.onkeydown = (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); applyTypedGuide(); }
-    };
+    const lineLenInp = document.getElementById('vector-line-len');
+    if (lineLenInp) lineLenInp.oninput = () => render2FDieline();
+    const lineAngleInp = document.getElementById('vector-line-angle');
+    if (lineAngleInp) lineAngleInp.oninput = () => render2FDieline();
     const btnClearGuides = document.getElementById('vector-btn-clear-guides');
     if (btnClearGuides) btnClearGuides.onclick = () => {
       if (!state.dieline?.guides?.length) {
@@ -6852,18 +6929,45 @@
     }
 
     window.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && vectorEditing) {
-        vectorDraft = null; vectorSelection = null; boxSelect = null; boxSelectCandidate = null;
-        vectorMessage('Operación cancelada.');
-        vectorRefreshControls();
+      const activeTag = document.activeElement ? document.activeElement.tagName : '';
+      const isTypingInInput = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+
+      if (e.key === 'Escape') {
+        if (vectorEditing || vectorTool !== 'select' || vectorDraft || vectorSelection) {
+          vectorDraft = null; vectorSelection = null; boxSelect = null; boxSelectCandidate = null;
+          if (isTypingInInput && typeof document.activeElement?.blur === 'function') {
+            document.activeElement.blur();
+          }
+          setVectorTool('select');
+          vectorMessage('Herramienta deseleccionada. Seleccionar activo.');
+        }
+        return;
       }
+
+      // Barra espaciadora: en herramienta Guía alterna entre Horizontal y Vertical
+      if ((e.key === ' ' || e.code === 'Space') && vectorEditing && vectorTool === 'guide' && !isTypingInInput) {
+        e.preventDefault();
+        setGuideOrientation(guideOrientation === 'h' ? 'v' : 'h');
+        vectorMessage(`Guía cambiada a ${guideOrientation === 'h' ? 'Horizontal' : 'Vertical'}.`);
+        return;
+      }
+
+      // Tecla L: activa herramienta Línea cuando el cursor está sobre el canvas
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'l' || e.key === 'L') && !isTypingInInput) {
+        if (lastCanvas2DMouse.over && state.dieline) {
+          e.preventDefault();
+          if (!vectorEditing) toggle(true);
+          setVectorTool('line');
+          return;
+        }
+      }
+
       if (vectorEditing && e.shiftKey && (e.key === 'M' || e.key === 'm')) {
         e.preventDefault();
         applyBoxMoveOrCopy();
       }
       if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'f' || e.key === 'F')) {
-        const activeTag = document.activeElement ? document.activeElement.tagName : '';
-        if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
+        if (isTypingInInput) return;
         if (lastCanvas2DMouse.over && state.dieline) {
           const hit = VectorCAD.hit(state.dieline, lastCanvas2DMouse, Infinity);
           if (hit) {

@@ -22,6 +22,13 @@
   const samePt=(p,q)=>Math.hypot(p.x-q.x,p.y-q.y)<0.1;
   const sameSeg=(s,t)=>(samePt(a(s),a(t))&&samePt(b(s),b(t)))||(samePt(a(s),b(t))&&samePt(b(s),a(t)));
 
+  function guideLineDef(g){
+    if(g.orientation==='h')return {p:{x:0,y:g.pos},v:{x:1,y:0}};
+    if(g.orientation==='v')return {p:{x:g.pos,y:0},v:{x:0,y:1}};
+    const rad=(Number(g.angleDeg)||0)*Math.PI/180;
+    return {p:{x:Number(g.x)||0,y:Number(g.y)||0},v:{x:Math.cos(rad),y:-Math.sin(rad)}};
+  }
+
   function snap(model,p,tolerance){
     let result=p,best=tolerance,snapType=null;
     const all=[...model.cutSegments,...model.foldSegments];
@@ -39,14 +46,16 @@
       const d=distance(p,mid);
       if(d<midBest){midBest=d;best=d;result=mid;snapType='midpoint';}
     }
-    // 3. Guide intersections (when both H and V guides exist)
+    // 3. Guide intersections (any two non-parallel guides)
     const guides=Array.isArray(model.guides)?model.guides:[];
     if(!snapType&&guides.length>=2){
-      const hGuides=guides.filter(g=>g.orientation==='h');
-      const vGuides=guides.filter(g=>g.orientation==='v');
-      for(const hg of hGuides){
-        for(const vg of vGuides){
-          const q={x:vg.pos,y:hg.pos};
+      for(let i=0;i<guides.length;i++){
+        const d1=guideLineDef(guides[i]);
+        for(let j=i+1;j<guides.length;j++){
+          const d2=guideLineDef(guides[j]);
+          const hitI=intersection(d1.p,d1.v,d2.p,d2.v);
+          if(!hitI)continue;
+          const q={x:d1.p.x+hitI.t*d1.v.x,y:d1.p.y+hitI.t*d1.v.y};
           const d=distance(p,q);
           if(d<best){best=d;result=q;snapType='endpoint';}
         }
@@ -64,15 +73,17 @@
         }
       }
     }
-    // 5. Guide lines
+    // 5. Guide lines (horizontal, vertical, or angled)
     if(!snapType&&guides.length){
       for(const g of guides){
-        if(g.orientation==='h'){
-          const d=Math.abs(p.y-g.pos);
-          if(d<best){best=d;result={x:p.x,y:g.pos};snapType='edge';}
-        }else if(g.orientation==='v'){
-          const d=Math.abs(p.x-g.pos);
-          if(d<best){best=d;result={x:g.pos,y:p.y};snapType='edge';}
+        const def=guideLineDef(g);
+        const dx=p.x-def.p.x,dy=p.y-def.p.y;
+        const dist=Math.abs(dx*def.v.y-dy*def.v.x);
+        if(dist<best){
+          best=dist;
+          const t=dx*def.v.x+dy*def.v.y;
+          result={x:def.p.x+t*def.v.x,y:def.p.y+t*def.v.y};
+          snapType='edge';
         }
       }
     }
@@ -98,13 +109,20 @@
     return m;
   }
 
-  function addGuide(model,orientation,pos){
-    const orient=orientation==='v'?'v':'h';
-    const val=Number(pos);
-    if(!Number.isFinite(val))throw Error('Posición de guía no válida.');
+  function addGuide(model,orientation,posOrPoint,angleDeg=null){
     const m=normalize(model);
     if(!Array.isArray(m.guides))m.guides=[];
     const id='guide-'+Date.now()+'-'+Math.random().toString(36).slice(2);
+    if(orientation==='a'||(angleDeg!==null&&angleDeg!==undefined&&Number.isFinite(Number(angleDeg)))){
+      const ang=Number(angleDeg);
+      const pt=typeof posOrPoint==='object'&&posOrPoint?posOrPoint:{x:0,y:0};
+      if(!Number.isFinite(ang)||!Number.isFinite(pt.x)||!Number.isFinite(pt.y))throw Error('Ángulo o punto de guía no válido.');
+      m.guides.push({id,orientation:'a',x:+pt.x.toFixed(3),y:+pt.y.toFixed(3),angleDeg:+ang.toFixed(3)});
+      return m;
+    }
+    const orient=orientation==='v'?'v':'h';
+    const val=Number(posOrPoint);
+    if(!Number.isFinite(val))throw Error('Posición de guía no válida.');
     m.guides.push({id,orientation:orient,pos:+val.toFixed(3)});
     return m;
   }
@@ -113,7 +131,8 @@
     const guides=Array.isArray(model?.guides)?model.guides:[];
     let best=tolerance,found=null;
     for(const g of guides){
-      const d=g.orientation==='h'?Math.abs(p.y-g.pos):Math.abs(p.x-g.pos);
+      const def=guideLineDef(g);
+      const d=Math.abs((p.x-def.p.x)*def.v.y-(p.y-def.p.y)*def.v.x);
       if(d<best){best=d;found={type:'guide',id:g.id,guide:g};}
     }
     return found;
