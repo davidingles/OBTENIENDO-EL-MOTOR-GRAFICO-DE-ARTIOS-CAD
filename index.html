@@ -1029,6 +1029,10 @@
 
           <!-- Campos de Espejo / Array -->
           <div id="vector-modal-mirror-fields" class="vector-modal-fields" hidden>
+            <div class="vector-guide-orient-group" role="group" aria-label="Orientación del eje de espejo">
+              <button id="vector-btn-mirror-v" type="button" class="btn-dim-chip active" data-mirror-orient="v">| Eje Vertical</button>
+              <button id="vector-btn-mirror-h" type="button" class="btn-dim-chip" data-mirror-orient="h">— Eje Horizontal</button>
+            </div>
             <label class="vector-checkbox-label">
               <input id="vector-mirror-copy" type="checkbox" checked>
               <span>Crear copia</span>
@@ -1036,7 +1040,7 @@
             <label>Copias (Array)
               <input id="vector-mirror-count" type="number" min="1" max="50" step="1" value="1">
             </label>
-            <p class="vector-modal-hint">Selecciona los vectores (o usa todo el dibujo) y haz clic en la línea o guía que servirá de eje de espejo.</p>
+            <p class="vector-modal-hint">Coloca la guía de eje haciendo clic en el lienzo para aplicar el espejo (se imanta a vértices y guías).</p>
           </div>
 
           <!-- Campos de Grupo -->
@@ -1110,8 +1114,12 @@
             </div>
           </div>
 
-          <!-- Campos de Seleccionar (color del trazado/vectores seleccionados) -->
+          <!-- Campos de Seleccionar (rectángulo S, mismo color de trazo y color del vector seleccionado) -->
           <div id="vector-modal-select-fields" class="vector-modal-fields" hidden>
+            <label class="vector-checkbox-label">
+              <input id="vector-select-same-color" type="checkbox">
+              <span>Mismo color de trazo</span>
+            </label>
             <div class="vector-fill-swatches" role="group" aria-label="Color del vector seleccionado">
               <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#facc15" style="background:#facc15" title="Amarillo"></button>
               <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#22c55e" style="background:#22c55e" title="Verde"></button>
@@ -1123,7 +1131,7 @@
             <label>Color
               <input id="vector-select-color-picker" type="color" value="#009ee3" class="vector-fill-color-input">
             </label>
-            <p class="vector-modal-hint">S: seleccionar más cercano · Shift+2º clic: cadena unida · R: magenta · T: trim · F: prolongar · Supr: borrar · Esc/Espacio: soltar.</p>
+            <p class="vector-modal-hint">Clic: trazo más cercano · Shift+clic: añadir trazos · S: rectángulo (2ª S: mismo color) · R: magenta · Supr: borrar.</p>
           </div>
 
           <!-- Campos para Selección por Rectángulo (Shift + M) -->

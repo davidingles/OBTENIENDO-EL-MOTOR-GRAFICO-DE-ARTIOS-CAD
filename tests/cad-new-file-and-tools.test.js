@@ -43,6 +43,9 @@ test('HTML incluye herramientas Rectángulo y Guía, modal horizontal inferior y
   assert.match(html, /id="canvas-stroke-palette"/);
   assert.match(html, /class="canvas-color-dot active"[^>]*data-palette-color="#009ee3"/);
   assert.match(html, /id="vector-modal-select-fields"/);
+  assert.match(html, /id="vector-select-same-color"[\s\S]*?Mismo color de trazo/);
+  assert.match(html, /id="vector-btn-mirror-v"/);
+  assert.match(html, /id="vector-btn-mirror-h"/);
   assert.match(html, /id="vector-tool-erase"[^>]*title="[^"]*Atajo: B[^"]*"[^>]*>.*Borrar/);
   assert.match(html, /id="vector-tool-pen"[^>]*>.*Pluma/);
   assert.match(html, /id="vector-tool-fill"[^>]*>.*Fill/);
