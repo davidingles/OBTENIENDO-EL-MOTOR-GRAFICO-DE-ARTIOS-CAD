@@ -1789,8 +1789,8 @@ button:disabled { opacity: .4; cursor: not-allowed; }
 
 .canvas-left-stack {
   position: absolute;
-  top: 92px;
-  left: 18px;
+  top: 76px;
+  left: 30px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -3056,7 +3056,7 @@ html[data-theme="dark"] .btn-quick-new-dieline:hover {
 .btn-canvas-reset {
   position: absolute;
   bottom: 18px;
-  left: 18px;
+  left: 32px;
   z-index: 6;
   width: 54px;
   height: 54px;
@@ -3676,20 +3676,88 @@ body.vicente-focus-mode .right-floating-container {
   top: 90px;
 }
 
-/* Fila superior izquierda: leyenda Corte/Hendido + 6 círculos de color de trazo */
+/* Fila superior izquierda (bajo regla superior y a la derecha de regla izquierda):
+   leyenda Corte/Hendido + botones rápidos discretos + 6 círculos de color de trazo */
 .canvas-top-left-bar {
   position: absolute;
-  top: 12px;
-  left: 12px;
+  top: 28px;
+  left: 30px;
   z-index: 6;
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .canvas-top-left-bar .dieline-legend-card {
   position: static;
   top: auto;
   left: auto;
+}
+.canvas-top-quick-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 6px;
+}
+.btn-top-discreet {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(255, 255, 255, 0.88);
+  color: #334155;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
+}
+.btn-top-discreet:hover {
+  background: rgba(241, 245, 249, 0.98);
+  border-color: #38bdf8;
+  color: #0284c7;
+}
+.btn-top-discreet-b1 {
+  border-color: rgba(2, 132, 199, 0.45);
+  background: rgba(2, 132, 199, 0.14);
+  color: #0369a1;
+}
+.btn-top-discreet-b1:hover {
+  background: rgba(2, 132, 199, 0.24);
+  border-color: #0284c7;
+  color: #0284c7;
+}
+html[data-theme="dark"] .btn-top-discreet {
+  background: rgba(15, 23, 42, 0.82);
+  border-color: rgba(71, 85, 105, 0.55);
+  color: #cbd5e1;
+}
+html[data-theme="dark"] .btn-top-discreet:hover {
+  background: rgba(30, 41, 59, 0.96);
+  border-color: #38bdf8;
+  color: #f8fafc;
+}
+html[data-theme="dark"] .btn-top-discreet-b1 {
+  background: rgba(2, 132, 199, 0.22);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+html[data-theme="dark"] .btn-top-discreet-b1:hover {
+  background: rgba(2, 132, 199, 0.38);
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+.drawer-cotas-card {
+  position: static !important;
+  width: 100%;
+  box-sizing: border-box;
+  box-shadow: none;
 }
 .canvas-stroke-palette {
   display: inline-flex;

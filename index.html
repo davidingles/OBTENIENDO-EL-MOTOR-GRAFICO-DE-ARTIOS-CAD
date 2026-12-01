@@ -216,6 +216,16 @@
         </svg>
         <span>Doblaje</span>
       </button>
+
+      <button class="rail-tab-btn" data-drawer-tab="cotas" title="Cotas y nombres de áreas">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 7V17M21 7V17"></path>
+          <path d="M5 12H19"></path>
+          <polyline points="8 9 5 12 8 15"></polyline>
+          <polyline points="16 9 19 12 16 15"></polyline>
+        </svg>
+        <span>Cotas</span>
+      </button>
     </nav>
 
     <!-- DRAWER LATERAL EXPANDIBLE (CONTENIDO SEGÚN LA PESTAÑA ACTIVA) -->
@@ -716,6 +726,29 @@
         </div>
       </div>
 
+      <!-- ================= PESTAÑA 8: COTAS Y NOMBRES DE ÁREAS ================= -->
+      <div id="drawer-tab-cotas" class="drawer-tab-view hidden">
+        <div class="drawer-title">Cotas</div>
+        <div class="canvas-view-controls drawer-cotas-card">
+          <div class="canvas-control-row">
+            <div class="control-label-micro">Cotas</div>
+            <div class="segmented-control-3" id="dimension-mode-switch" role="radiogroup" aria-label="Visualización de cotas">
+              <button type="button" class="seg-btn-3" data-mode="none" title="No mostrar cotas">Ocultas</button>
+              <button type="button" class="seg-btn-3 active" data-mode="main" title="Mostrar las 3 cotas principales (L, W, H)">Principales</button>
+              <button type="button" class="seg-btn-3" data-mode="all" title="Mostrar todas las cotas del troquel">Todas</button>
+            </div>
+            <input type="range" id="slider-dimension-size" class="canvas-micro-slider" min="0.6" max="2.0" step="0.05" value="1" title="Tamaño de las cotas" aria-label="Tamaño de las cotas" />
+          </div>
+          <div class="canvas-control-row">
+            <button type="button" class="btn-toggle-areas active" id="btn-toggle-area-names" title="Mostrar u ocultar los nombres de cada área">
+              <span class="btn-toggle-dot"></span>
+              <span class="btn-toggle-text">Nombres de áreas</span>
+            </button>
+            <input type="range" id="slider-area-name-size" class="canvas-micro-slider" min="0.6" max="2.0" step="0.05" value="1" title="Tamaño de los nombres de áreas" aria-label="Tamaño de los nombres de áreas" />
+          </div>
+        </div>
+      </div>
+
     </aside>
 
     <!-- =========================================================================
@@ -818,7 +851,7 @@
 
       <!-- Área principal del lienzo 2D bajo la barra integrada -->
       <div class="canvas-2d-stage">
-        <!-- Leyenda superior izquierda (Corte, Hendido) + 6 colores rápidos de trazo -->
+        <!-- Barra superior izquierda: leyenda (Corte/Hendido) + accesos rápidos discretos + 6 colores rápidos de trazo -->
         <div class="canvas-top-left-bar">
           <div class="dieline-legend-card">
             <div class="legend-entry">
@@ -831,6 +864,27 @@
             </div>
           </div>
 
+          <div class="canvas-top-quick-actions" role="group" aria-label="Acciones rápidas del troquel">
+            <button type="button" id="btn-rotate-dieline" class="btn-top-discreet btn-rotate-dieline" title="Girar todo el troquel 90° en sentido horario">↻ Girar 90°</button>
+            <button id="btn-start-new-b1" type="button" class="btn-top-discreet btn-top-discreet-b1" title="Crear una nueva caja americana B1 indicando largo, ancho y alto">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+                <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+                <line x1="12" y1="22.08" x2="12" y2="12"></line>
+              </svg>
+              <span>NUEVA CAJA B1</span>
+            </button>
+            <button id="btn-start-new-dieline" type="button" class="btn-top-discreet" title="Abrir Biblioteca · Mis modelos en una galería amplia">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+                <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+                <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+                <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+              </svg>
+              <span>Nuevo Troquel</span>
+            </button>
+          </div>
+
           <div id="canvas-stroke-palette" class="canvas-stroke-palette" role="group" aria-label="Color activo de trazo">
             <button type="button" class="canvas-color-dot" data-palette-color="#facc15" style="background:#facc15" title="Amarillo"></button>
             <button type="button" class="canvas-color-dot" data-palette-color="#22c55e" style="background:#22c55e" title="Verde"></button>
@@ -841,47 +895,8 @@
           </div>
         </div>
 
-        <!-- Controles izquierdos bajo la leyenda -->
+        <!-- Controles izquierdos bajo la barra superior (retranqueos B1 cuando aplica) -->
         <div class="canvas-left-stack">
-          <div class="canvas-view-controls">
-            <div class="canvas-control-row">
-              <div class="control-label-micro">Cotas</div>
-              <div class="segmented-control-3" id="dimension-mode-switch" role="radiogroup" aria-label="Visualización de cotas">
-                <button type="button" class="seg-btn-3" data-mode="none" title="No mostrar cotas">Ocultas</button>
-                <button type="button" class="seg-btn-3 active" data-mode="main" title="Mostrar las 3 cotas principales (L, W, H)">Principales</button>
-                <button type="button" class="seg-btn-3" data-mode="all" title="Mostrar todas las cotas del troquel">Todas</button>
-              </div>
-              <input type="range" id="slider-dimension-size" class="canvas-micro-slider" min="0.6" max="2.0" step="0.05" value="1" title="Tamaño de las cotas" aria-label="Tamaño de las cotas" />
-            </div>
-            <div class="canvas-control-row">
-              <button type="button" class="btn-toggle-areas active" id="btn-toggle-area-names" title="Mostrar u ocultar los nombres de cada área">
-                <span class="btn-toggle-dot"></span>
-                <span class="btn-toggle-text">Nombres de áreas</span>
-              </button>
-              <input type="range" id="slider-area-name-size" class="canvas-micro-slider" min="0.6" max="2.0" step="0.05" value="1" title="Tamaño de los nombres de áreas" aria-label="Tamaño de los nombres de áreas" />
-            </div>
-          </div>
-
-          <button type="button" id="btn-rotate-dieline" class="btn-rotate-dieline" title="Girar todo el troquel 90° en sentido horario">↻ Girar troquel 90°</button>
-          <div class="start-quick-actions" role="group" aria-label="Crear o elegir troquel">
-            <button id="btn-start-new-b1" type="button" class="btn-quick-new-b1" title="Crear una nueva caja americana B1 indicando largo, ancho y alto">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
-                <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
-                <line x1="12" y1="22.08" x2="12" y2="12"></line>
-              </svg>
-              <span>NUEVA CAJA B1</span>
-            </button>
-            <button id="btn-start-new-dieline" type="button" class="btn-quick-new-dieline" title="Abrir Biblioteca · Mis modelos en una galería amplia">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="3" y="3" width="7" height="7" rx="1"></rect>
-                <rect x="14" y="3" width="7" height="7" rx="1"></rect>
-                <rect x="3" y="14" width="7" height="7" rx="1"></rect>
-                <rect x="14" y="14" width="7" height="7" rx="1"></rect>
-              </svg>
-              <span>Nuevo Troquel</span>
-            </button>
-          </div>
           <div class="b1-retranqueos-control hidden" id="b1-retranqueos-control">
             <button type="button" id="btn-b1-retranqueos" class="btn-b1-retranqueos" aria-expanded="false" title="Aplicar retranqueos para troquel en caja B1 americana">
               <span>RETRANQUEOS PARA TROQUEL</span>
@@ -1059,7 +1074,7 @@
             <div class="vector-modal-actions">
               <button id="vector-btn-apply-array" type="button" class="btn-primary-blue">Aplicar</button>
             </div>
-            <p class="vector-modal-hint"><strong>1.º clic</strong>: centro de giro · Mueve el ratón y <strong>2.º clic</strong> para soltar (Shift: cada 15°), o escribe grados + <strong>Enter</strong>.</p>
+            <p class="vector-modal-hint"><strong>1.º clic</strong>: centro de giro · <strong>Rueda</strong>: ± copias · <strong>Ctrl</strong>: cada 5° · <strong>Shift</strong>: cada 1° · 2.º clic o grados + <strong>Enter</strong>.</p>
           </div>
 
           <!-- Campos de Grupo -->

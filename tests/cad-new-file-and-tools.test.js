@@ -479,7 +479,19 @@ test('VectorCAD Array circular (rotateArraySegments) y rueda del ratón en input
   // Rechaza ángulo 0°
   assert.throws(() => VectorCAD.rotateArraySegments(m, null, { x: 0, y: 0 }, 0, 2), /distinto de 0/i);
 
-  // app.js incluye control global de rueda en inputs numéricos
+  // app.js incluye control global de rueda en inputs numéricos, rueda copias en Array, Ctrl 5° / Shift 1°, reglas CAD y optimizaciones 2D/3D
   const appJs = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
   assert.match(appJs, /function initNumericInputWheelControls\(/);
+  assert.match(appJs, /function getArrayAngleSnapStep\(/);
+  assert.match(appJs, /function scheduleRender2D\(/);
+  assert.match(appJs, /function mark3DDirty\(/);
+  assert.match(appJs, /function drawCanvasRulers\(/);
+  assert.match(appJs, /AUTOCAD_CROSSHAIR_CURSOR/);
+
+  // Cotas debajo de Doblaje en el rail izquierdo, y accesos rápidos a la izquierda de los 6 colores
+  assert.match(html, /data-drawer-tab="more"[\s\S]*?data-drawer-tab="cotas"[\s\S]*?<span>Cotas<\/span>/);
+  assert.match(html, /id="drawer-tab-cotas"[\s\S]*?id="dimension-mode-switch"/);
+  const quickIdx = html.indexOf('class="canvas-top-quick-actions"');
+  const paletteIdx = html.indexOf('id="canvas-stroke-palette"');
+  assert.ok(quickIdx > 0 && paletteIdx > quickIdx, 'Los botones rápidos deben ir a la izquierda de la paleta de 6 colores');
 });

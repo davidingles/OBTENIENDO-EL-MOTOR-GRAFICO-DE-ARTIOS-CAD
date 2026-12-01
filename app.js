@@ -330,6 +330,11 @@
   // ============================================================================
   // CONFIGURACIÓN DE THREE.JS (ESCENA, ILUMINACIÓN PBR, CÁMARA Y SOMBRAS)
   // ============================================================================
+  let needs3DRender = true;
+  function mark3DDirty() {
+    needs3DRender = true;
+  }
+
   function initThreeJS() {
     const container = document.getElementById('viewport-3d');
     const width = container.clientWidth || 800;
@@ -362,6 +367,8 @@
     controls.maxDistance = 4500;
     controls.minDistance = 10;
     controls.target.set(0, 45, 0);
+    if (typeof controls.addEventListener === 'function') controls.addEventListener('change', mark3DDirty);
+    mark3DDirty();
 
     // Iluminación de estudio CAD rasante para resaltar los surcos chafados del hendido
     const hemiLight = new THREE.HemisphereLight(0xffffff, 0x263040, 0.64);
@@ -427,6 +434,7 @@
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
         fitCameraToModel(true, true);
+        mark3DDirty();
       }
     }
     render2FDieline();
@@ -1839,6 +1847,7 @@
 
     applyFoldAngles();
     updateSelectionHighlight();
+    mark3DDirty();
   }
 
   /**
@@ -1940,6 +1949,7 @@
     }
 
     update3DBoundingBoxDimensions();
+    mark3DDirty();
     render2FDieline();
   }
 
@@ -2461,9 +2471,21 @@
   function init2DCanvasInteractions() {
     const canvas = document.getElementById('canvas-2d');
     if (!canvas) return;
+    if (canvas.style) canvas.style.cursor = AUTOCAD_CROSSHAIR_CURSOR;
 
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
+      if (vectorEditing && vectorTool === 'array' && vectorDraft?.arrayCenter) {
+        const countInp = document.getElementById('vector-array-count');
+        if (countInp) {
+          const cur = Math.max(1, Math.min(360, Math.round(Number(countInp.value) || 1)));
+          const next = Math.max(1, Math.min(360, cur + (e.deltaY < 0 ? 1 : -1)));
+          countInp.value = String(next);
+          vectorMessage(`Array: ${next} copia(s).`);
+          scheduleRender2D(false);
+        }
+        return;
+      }
       zoom2D(e.deltaY < 0 ? 1.12 : 1/1.12, e);
     }, { passive: false });
 
@@ -2646,10 +2668,10 @@
     });
 
     window.addEventListener('pointermove', (e) => {
-      if (state.dieline && canvas) {
-        const cRect = canvas.getBoundingClientRect();
-        const isOver = e.clientX >= cRect.left && e.clientX <= cRect.right && e.clientY >= cRect.top && e.clientY <= cRect.bottom;
-        if (isOver) {
+      const cRect = canvas ? canvas.getBoundingClientRect() : null;
+      const isOverCanvas = Boolean(cRect && e.clientX >= cRect.left && e.clientX <= cRect.right && e.clientY >= cRect.top && e.clientY <= cRect.bottom);
+      if (state.dieline && canvas && cRect) {
+        if (isOverCanvas) {
           const ratio = canvas.width / Math.max(1, cRect.width);
           const wp = vectorWorldPoint(e, canvas);
           lastCanvas2DMouse = {
@@ -2661,7 +2683,7 @@
           };
         } else if (lastCanvas2DMouse.over) {
           lastCanvas2DMouse.over = false;
-          render2FDieline();
+          scheduleRender2D(false);
         }
       }
       if (penDrag && state.dieline) {
@@ -2674,7 +2696,7 @@
             node.handleIn = { x: 2 * node.x - cur.x, y: 2 * node.y - cur.y };
           }
           vectorPointer = cur;
-          render2FDieline();
+          scheduleRender2D(false);
           return;
         }
         if (penDrag.mode === 'editHandle') {
@@ -2711,7 +2733,7 @@
             }
             const res = VectorCAD.upsertBezierPath(state.dieline, path);
             state.dieline = res.model;
-            render2FDieline();
+            scheduleRender2D(true);
           }
           return;
         }
@@ -2728,7 +2750,7 @@
         const dyInput = document.getElementById('vector-hole-dy');
         if (dxInput) dxInput.value = dx.toFixed(1);
         if (dyInput) dyInput.value = dy.toFixed(1);
-        render2FDieline();
+        scheduleRender2D(false);
         return;
       }
       if (boxSelectCandidate) {
@@ -2744,12 +2766,12 @@
             maxY: Math.max(boxSelect.startY, boxSelect.curY)
           };
           boxSelect.selectedItems = VectorCAD.selectInBox(state.dieline, box);
-          render2FDieline();
+          scheduleRender2D(false);
           return;
         }
       }
       if (artworkDrag && state.artwork) {
-        const tf=get2DTransform(canvas,state.dieline.bounds),rect=canvas.getBoundingClientRect(),ratio=canvas.width/rect.width;
+        const tf=get2DTransform(canvas,state.dieline.bounds),rect=cRect||canvas.getBoundingClientRect(),ratio=canvas.width/rect.width;
         state.artwork.centerX=artworkDrag.centerX+tf.toWorldX((e.clientX-rect.left)*ratio)-artworkDrag.x;
         state.artwork.centerY=artworkDrag.centerY+tf.toWorldY((e.clientY-rect.top)*ratio)-artworkDrag.y;
         scheduleArtworkRefresh();syncArtworkControls();return;
@@ -2761,13 +2783,12 @@
         state.view2D.lastY = e.clientY;
         state.view2D.panX += dx;
         state.view2D.panY += dy;
-        render2FDieline();
+        scheduleRender2D(true);
         return;
       }
 
       if (vectorEditing && state.toolMode !== 'pan') {
-        const rect=canvas.getBoundingClientRect();
-        if(e.clientX>=rect.left&&e.clientX<=rect.right&&e.clientY>=rect.top&&e.clientY<=rect.bottom) {
+        if (isOverCanvas) {
           vectorPointer=vectorWorldPoint(e,canvas,true);
           if (vectorDraft?.point && e.shiftKey && (vectorTool === 'line' || vectorTool === 'dimension')) {
             const dx = vectorPointer.x - vectorDraft.point.x, dy = vectorPointer.y - vectorDraft.point.y;
@@ -2783,24 +2804,25 @@
             };
           }
           moveShiftHeld = Boolean(e.shiftKey);
-          canvas.style.cursor = 'none';
-          render2FDieline();
+          moveCtrlHeld = Boolean(e.ctrlKey);
+          if (!state.pickingBaseMode && !state.pickingSupportMode) {
+            canvas.style.cursor = AUTOCAD_CROSSHAIR_CURSOR;
+          }
+          scheduleRender2D(false);
         }
         return;
       }
-      const rect = canvas.getBoundingClientRect();
-      if (
-        e.clientX >= rect.left && e.clientX <= rect.right &&
-        e.clientY >= rect.top && e.clientY <= rect.bottom
-      ) {
+      if (isOverCanvas) {
         const hitFace = hitTest2DCanvas(e);
         const newHoverId = hitFace ? hitFace.id : null;
-        canvas.style.cursor = state.view2D.isDragging ? 'grabbing' : 'none';
+        canvas.style.cursor = state.view2D.isDragging
+          ? 'grabbing'
+          : ((state.pickingBaseMode || state.pickingSupportMode) ? 'crosshair' : AUTOCAD_CROSSHAIR_CURSOR);
         if (newHoverId !== state.hoveredFaceId) {
           state.hoveredFaceId = newHoverId;
           updateSelectionHighlight();
+          scheduleRender2D(true);
         }
-        render2FDieline();
       }
     });
 
@@ -2995,7 +3017,273 @@
     ctx.restore();
   }
 
-  function render2FDieline() {
+  // Hardware-accelerated AutoCAD-style crosshair cursor (0 ms OS latency)
+  const AUTOCAD_CROSSHAIR_CURSOR = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cpath d='M16 1v11M16 20v11M1 16h11M20 16h11' stroke='%23e2eaf4' stroke-width='1.2'/%3E%3Crect x='12.5' y='12.5' width='7' height='7' fill='none' stroke='%23e2eaf4' stroke-width='1.2'/%3E%3C/svg%3E") 16 16, crosshair`;
+
+  let render2DRafId = 0;
+  let render2DPendingDirtyBase = false;
+  let baseLayer2DCanvas = null;
+  let baseLayer2DCacheKey = '';
+  let baseLayer2DDirty = true;
+
+  function scheduleRender2D(dirtyBase = false) {
+    if (dirtyBase) {
+      baseLayer2DDirty = true;
+      render2DPendingDirtyBase = true;
+    }
+    if (typeof requestAnimationFrame !== 'function') {
+      const full = render2DPendingDirtyBase;
+      render2DPendingDirtyBase = false;
+      render2FDieline(!full);
+      return;
+    }
+    if (!render2DRafId) {
+      render2DRafId = requestAnimationFrame(() => {
+        render2DRafId = 0;
+        const full = render2DPendingDirtyBase;
+        render2DPendingDirtyBase = false;
+        render2FDieline(!full);
+      });
+    }
+  }
+
+  function drawCanvasRulers(ctx, tf, dpr) {
+    const W = ctx.canvas.width;
+    const H = ctx.canvas.height;
+    const R = Math.round(22 * dpr);
+    if (W <= R || H <= R || !tf || !(tf.scale > 0)) return;
+
+    const niceSteps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
+    const targetMajorPx = 56 * dpr;
+    let majorStep = niceSteps[niceSteps.length - 1];
+    for (const s of niceSteps) {
+      if (s * tf.scale >= targetMajorPx) { majorStep = s; break; }
+    }
+    const subDivs = (majorStep / 10 * tf.scale >= 4.5 * dpr) ? 10 : ((majorStep / 5 * tf.scale >= 4.5 * dpr) ? 5 : 2);
+    const subStep = majorStep / subDivs;
+
+    const bg = '#1a2029';
+    const cornerBg = '#141920';
+    const borderCol = 'rgba(100, 116, 139, 0.55)';
+    const minorCol = 'rgba(148, 163, 184, 0.42)';
+    const midCol = 'rgba(148, 163, 184, 0.72)';
+    const majorCol = 'rgba(203, 213, 225, 0.88)';
+    const textCol = '#cbd5e1';
+    const fontPx = Math.max(8, Math.round(9 * dpr));
+
+    // ---- 1. REGLA SUPERIOR (Eje X en mm) ----
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(R, 0, W - R, R);
+    ctx.clip();
+    ctx.fillStyle = bg;
+    ctx.fillRect(R, 0, W - R, R);
+
+    const xMinW = Math.min(tf.toWorldX(R), tf.toWorldX(W));
+    const xMaxW = Math.max(tf.toWorldX(R), tf.toWorldX(W));
+    const kStartX = Math.floor(xMinW / subStep) - 1;
+    const kEndX = Math.ceil(xMaxW / subStep) + 1;
+
+    ctx.lineWidth = Math.max(1, 0.9 * dpr);
+    const minorTickTop = R - Math.round(R * 0.28);
+    const midTickTop = R - Math.round(R * 0.48);
+
+    // Ticks menores
+    ctx.strokeStyle = minorCol;
+    ctx.beginPath();
+    for (let k = kStartX; k <= kEndX; k++) {
+      const rem = ((k % subDivs) + subDivs) % subDivs;
+      if (rem === 0 || (subDivs % 2 === 0 && rem === subDivs / 2)) continue;
+      const sx = Math.round(tf.toScreenX(k * subStep)) + 0.5;
+      if (sx < R || sx > W) continue;
+      ctx.moveTo(sx, minorTickTop);
+      ctx.lineTo(sx, R);
+    }
+    ctx.stroke();
+
+    // Ticks medios
+    if (subDivs % 2 === 0) {
+      ctx.strokeStyle = midCol;
+      ctx.beginPath();
+      for (let k = kStartX; k <= kEndX; k++) {
+        const rem = ((k % subDivs) + subDivs) % subDivs;
+        if (rem !== subDivs / 2) continue;
+        const sx = Math.round(tf.toScreenX(k * subStep)) + 0.5;
+        if (sx < R || sx > W) continue;
+        ctx.moveTo(sx, midTickTop);
+        ctx.lineTo(sx, R);
+      }
+      ctx.stroke();
+    }
+
+    // Ticks mayores + números
+    ctx.strokeStyle = majorCol;
+    ctx.fillStyle = textCol;
+    ctx.font = `500 ${fontPx}px "Inter", system-ui, sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.beginPath();
+    for (let k = kStartX; k <= kEndX; k++) {
+      if (((k % subDivs) + subDivs) % subDivs !== 0) continue;
+      const val = Math.round(k * subStep);
+      const sx = Math.round(tf.toScreenX(val)) + 0.5;
+      if (sx < R - 2 || sx > W) continue;
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx, R);
+      ctx.fillText(String(val), sx + 3 * dpr, Math.round(2 * dpr));
+    }
+    ctx.stroke();
+
+    ctx.strokeStyle = borderCol;
+    ctx.lineWidth = Math.max(1, dpr);
+    ctx.beginPath();
+    ctx.moveTo(R, R - 0.5);
+    ctx.lineTo(W, R - 0.5);
+    ctx.stroke();
+    ctx.restore();
+
+    // ---- 2. REGLA IZQUIERDA (Eje Y en mm) ----
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, R, R, H - R);
+    ctx.clip();
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, R, R, H - R);
+
+    const yMinW = Math.min(tf.toWorldY(R), tf.toWorldY(H));
+    const yMaxW = Math.max(tf.toWorldY(R), tf.toWorldY(H));
+    const kStartY = Math.floor(yMinW / subStep) - 1;
+    const kEndY = Math.ceil(yMaxW / subStep) + 1;
+
+    ctx.lineWidth = Math.max(1, 0.9 * dpr);
+    const minorTickLeft = R - Math.round(R * 0.28);
+    const midTickLeft = R - Math.round(R * 0.48);
+
+    // Ticks menores
+    ctx.strokeStyle = minorCol;
+    ctx.beginPath();
+    for (let k = kStartY; k <= kEndY; k++) {
+      const rem = ((k % subDivs) + subDivs) % subDivs;
+      if (rem === 0 || (subDivs % 2 === 0 && rem === subDivs / 2)) continue;
+      const sy = Math.round(tf.toScreenY(k * subStep)) + 0.5;
+      if (sy < R || sy > H) continue;
+      ctx.moveTo(minorTickLeft, sy);
+      ctx.lineTo(R, sy);
+    }
+    ctx.stroke();
+
+    // Ticks medios
+    if (subDivs % 2 === 0) {
+      ctx.strokeStyle = midCol;
+      ctx.beginPath();
+      for (let k = kStartY; k <= kEndY; k++) {
+        const rem = ((k % subDivs) + subDivs) % subDivs;
+        if (rem !== subDivs / 2) continue;
+        const sy = Math.round(tf.toScreenY(k * subStep)) + 0.5;
+        if (sy < R || sy > H) continue;
+        ctx.moveTo(midTickLeft, sy);
+        ctx.lineTo(R, sy);
+      }
+      ctx.stroke();
+    }
+
+    // Ticks mayores + números rotados verticalmente
+    ctx.strokeStyle = majorCol;
+    ctx.beginPath();
+    const yLabels = [];
+    for (let k = kStartY; k <= kEndY; k++) {
+      if (((k % subDivs) + subDivs) % subDivs !== 0) continue;
+      const val = Math.round(k * subStep);
+      const sy = Math.round(tf.toScreenY(val)) + 0.5;
+      if (sy < R - 2 || sy > H) continue;
+      ctx.moveTo(0, sy);
+      ctx.lineTo(R, sy);
+      yLabels.push({ val, sy });
+    }
+    ctx.stroke();
+
+    ctx.fillStyle = textCol;
+    ctx.font = `500 ${fontPx}px "Inter", system-ui, sans-serif`;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'top';
+    for (const item of yLabels) {
+      ctx.save();
+      ctx.translate(Math.round(2 * dpr), item.sy + 3 * dpr);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillText(String(item.val), 0, 0);
+      ctx.restore();
+    }
+
+    ctx.strokeStyle = borderCol;
+    ctx.lineWidth = Math.max(1, dpr);
+    ctx.beginPath();
+    ctx.moveTo(R - 0.5, R);
+    ctx.lineTo(R - 0.5, H);
+    ctx.stroke();
+    ctx.restore();
+
+    // ---- 3. ESQUINA SUPERIOR IZQUIERDA (mm) ----
+    ctx.save();
+    ctx.fillStyle = cornerBg;
+    ctx.fillRect(0, 0, R, R);
+    ctx.strokeStyle = borderCol;
+    ctx.lineWidth = Math.max(1, dpr);
+    ctx.beginPath();
+    ctx.moveTo(R - 0.5, 0);
+    ctx.lineTo(R - 0.5, R - 0.5);
+    ctx.lineTo(0, R - 0.5);
+    ctx.stroke();
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `600 ${Math.max(7, Math.round(7.5 * dpr))}px "Inter", system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('mm', R * 0.5, R * 0.52);
+    ctx.restore();
+  }
+
+  function drawRulerCursorIndicators(ctx, tf, dpr) {
+    if (!lastCanvas2DMouse.over || state.view2D.isDragging) return;
+    const W = ctx.canvas.width;
+    const H = ctx.canvas.height;
+    const R = Math.round(22 * dpr);
+    if (W <= R || H <= R) return;
+    const cx = (vectorEditing && vectorPointer?.snapped) ? tf.toScreenX(vectorPointer.x) : lastCanvas2DMouse.screenX;
+    const cy = (vectorEditing && vectorPointer?.snapped) ? tf.toScreenY(vectorPointer.y) : lastCanvas2DMouse.screenY;
+    ctx.save();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = Math.max(1.2, 1.5 * dpr);
+    ctx.beginPath();
+    if (Number.isFinite(cx) && cx >= R && cx <= W) {
+      const sx = Math.round(cx) + 0.5;
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx, R);
+    }
+    if (Number.isFinite(cy) && cy >= R && cy <= H) {
+      const sy = Math.round(cy) + 0.5;
+      ctx.moveTo(0, sy);
+      ctx.lineTo(R, sy);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawClippedVectorDraft(ctx, tf, dpr) {
+    if (!state.dieline) return;
+    const R = Math.round(22 * dpr);
+    const W = ctx.canvas.width, H = ctx.canvas.height;
+    if (typeof ctx.clip === 'function' && W > R && H > R) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(R, R, W - R, H - R);
+      ctx.clip();
+      drawVectorDraft(ctx, tf, dpr);
+      ctx.restore();
+    } else {
+      drawVectorDraft(ctx, tf, dpr);
+    }
+  }
+
+  function render2FDieline(dynamicOnly = false) {
     const canvas = document.getElementById('canvas-2d');
     if (!canvas) return;
 
@@ -3008,20 +3296,76 @@
     if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
       canvas.width = Math.floor(w * dpr);
       canvas.height = Math.floor(h * dpr);
+      baseLayer2DDirty = true;
     }
 
     const dark = isDarkTheme();
-    const ctx = canvas.getContext('2d');
+    const screenCtx = canvas.getContext('2d');
+    const model = state.dieline || createEmptyNewFileModel();
+    const bounds = getCanvasBounds(model);
+    const tf = get2DTransform(canvas, bounds);
+
+    const canUseBaseCache = typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof screenCtx.drawImage === 'function';
+    const selKey = vectorSelection
+      ? `${vectorSelection.type}:${vectorSelection.kind || ''}:${vectorSelection.index ?? ''}:${vectorSelection.id || ''}:${vectorSelection.items?.length || 0}`
+      : '';
+    const cacheKey = [
+      canvas.width, canvas.height, dark ? 1 : 0,
+      state.view2D.zoom, state.view2D.panX, state.view2D.panY,
+      modelRevision, state.dieline ? 1 : 0,
+      state.view2D.showGrid !== false ? 1 : 0,
+      state.showBleed ? state.bleedMm : 0,
+      state.view2D.showFaces ? 1 : 0,
+      state.view2D.showLabels ? 1 : 0,
+      state.showAreaLabels !== false ? 1 : 0,
+      state.showDimensions ? 1 : 0,
+      state.view2D.showCota ? 1 : 0,
+      state.dimensionDisplayMode || 'main',
+      state.dimensionFontScale || 1,
+      state.areaLabelScale || 1,
+      state.selectedFaceId ?? '',
+      state.hoveredFaceId ?? '',
+      state.partHoverFaceId ?? '',
+      state.selectedHinges?.size || 0,
+      state.foldOrderSteps || 0,
+      vectorEditing ? 1 : 0,
+      selKey,
+      model.cutSegments?.length || 0,
+      model.foldSegments?.length || 0,
+      model.guides?.length || 0,
+      model.regionFills?.length || 0,
+      model.hasExplicitBase ? 1 : 0,
+      model.hasExplicitSupport ? 1 : 0,
+      model.rootFaceId ?? '',
+      model.dimensionBaseFaceId ?? ''
+    ].join('|');
+
+    if (dynamicOnly && !baseLayer2DDirty && canUseBaseCache && baseLayer2DCanvas && baseLayer2DCacheKey === cacheKey) {
+      screenCtx.save();
+      screenCtx.clearRect(0, 0, canvas.width, canvas.height);
+      screenCtx.drawImage(baseLayer2DCanvas, 0, 0);
+      drawClippedVectorDraft(screenCtx, tf, dpr);
+      drawRulerCursorIndicators(screenCtx, tf, dpr);
+      screenCtx.restore();
+      return;
+    }
+
+    let ctx = screenCtx;
+    if (canUseBaseCache) {
+      if (!baseLayer2DCanvas) baseLayer2DCanvas = document.createElement('canvas');
+      if (baseLayer2DCanvas.width !== canvas.width || baseLayer2DCanvas.height !== canvas.height) {
+        baseLayer2DCanvas.width = canvas.width;
+        baseLayer2DCanvas.height = canvas.height;
+      }
+      ctx = baseLayer2DCanvas.getContext('2d') || screenCtx;
+    }
+
     ctx.save();
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     // Fondo estilo AutoCAD (gris pizarra oscuro #212830)
     ctx.fillStyle = '#212830';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    const model = state.dieline || createEmptyNewFileModel();
-    const bounds = getCanvasBounds(model);
-    const tf = get2DTransform(canvas, bounds);
 
     // Cuadrícula adaptativa estilo AutoCAD (subdivisiones menores y mayores cada 5)
     if (state.view2D.showGrid !== false) {
@@ -3155,10 +3499,15 @@
     }
 
     if (!state.dieline) {
-      if (lastCanvas2DMouse.over && !state.view2D.isDragging && Number.isFinite(lastCanvas2DMouse.screenX)) {
-        drawAutoCadCrosshair(ctx, lastCanvas2DMouse.screenX, lastCanvas2DMouse.screenY, dpr);
-      }
+      drawCanvasRulers(ctx, tf, dpr);
       ctx.restore();
+      if (canUseBaseCache && ctx !== screenCtx && baseLayer2DCanvas) {
+        baseLayer2DCacheKey = cacheKey;
+        baseLayer2DDirty = false;
+        screenCtx.clearRect(0, 0, canvas.width, canvas.height);
+        screenCtx.drawImage(baseLayer2DCanvas, 0, 0);
+      }
+      drawRulerCursorIndicators(screenCtx, tf, dpr);
       return;
     }
 
@@ -3265,23 +3614,43 @@
 
     drawArtwork2D(ctx, tf, model);
 
-    // Individual cut colors are retained for export and library saves.
+    // Individual cut colors batched by strokeStyle (1 GPU stroke per color instead of per segment)
     ctx.lineWidth = dpr; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    for (const [index, seg] of model.cutSegments.entries()) {
-      ctx.strokeStyle = vectorEditing && vectorSelection?.type === 'line' && vectorSelection.kind !== 'fold' && vectorSelection.index === index ? '#00567e' : (seg.strokeColor || '#009ee3');
-      ctx.beginPath(); ctx.moveTo(tf.toScreenX(seg.x1), tf.toScreenY(seg.y1)); ctx.lineTo(tf.toScreenX(seg.x2), tf.toScreenY(seg.y2)); ctx.stroke();
+    const cutBatches = new Map();
+    const selCutIdx = (vectorEditing && vectorSelection?.type === 'line' && vectorSelection.kind !== 'fold') ? vectorSelection.index : -1;
+    for (let index = 0; index < model.cutSegments.length; index++) {
+      const seg = model.cutSegments[index];
+      const col = index === selCutIdx ? '#00567e' : (seg.strokeColor || '#009ee3');
+      let batch = cutBatches.get(col);
+      if (!batch) { batch = []; cutBatches.set(col, batch); }
+      batch.push(seg);
+    }
+    for (const [col, segs] of cutBatches.entries()) {
+      ctx.strokeStyle = col;
+      ctx.beginPath();
+      for (let i = 0; i < segs.length; i++) {
+        const seg = segs[i];
+        ctx.moveTo(tf.toScreenX(seg.x1), tf.toScreenY(seg.y1));
+        ctx.lineTo(tf.toScreenX(seg.x2), tf.toScreenY(seg.y2));
+      }
+      ctx.stroke();
     }
     if (vectorEditing && vectorSelection?.type === 'hole') {
       const hole = model.faces[vectorSelection.face]?.holes?.[vectorSelection.index];
       if (hole) { ctx.beginPath(); hole.forEach((p,i)=>i?ctx.lineTo(tf.toScreenX(p.x),tf.toScreenY(p.y)):ctx.moveTo(tf.toScreenX(p.x),tf.toScreenY(p.y))); ctx.closePath(); ctx.strokeStyle='#00567e'; ctx.lineWidth=3*dpr; ctx.stroke(); }
     }
 
-    // Fold segments are the editable source of truth, including loose crease strokes.
-    for(const [index,seg] of model.foldSegments.entries()) {
-      const mid = { x: (seg.x1 + seg.x2) / 2, y: (seg.y1 + seg.y2) / 2 };
-      const isSelectedHinge = (model.hinges || []).some(h => state.selectedHinges?.has(h.id) &&
-        distPointToSegment(mid, h.p1, h.p2) < 2.5);
-
+    // Fold segments batched by strokeStyle (with selected hinges drawn separately)
+    const foldBatches = new Map();
+    const hasSelectedHinges = Boolean(state.selectedHinges?.size && model.hinges?.length);
+    const selFoldIdx = (vectorEditing && vectorSelection?.type === 'line' && vectorSelection.kind === 'fold') ? vectorSelection.index : -1;
+    for (let index = 0; index < model.foldSegments.length; index++) {
+      const seg = model.foldSegments[index];
+      let isSelectedHinge = false;
+      if (hasSelectedHinges) {
+        const mid = { x: (seg.x1 + seg.x2) / 2, y: (seg.y1 + seg.y2) / 2 };
+        isSelectedHinge = model.hinges.some(h => state.selectedHinges.has(h.id) && distPointToSegment(mid, h.p1, h.p2) < 2.5);
+      }
       if (isSelectedHinge) {
         ctx.save();
         ctx.strokeStyle = '#f59e0b';
@@ -3290,12 +3659,27 @@
         ctx.moveTo(tf.toScreenX(seg.x1), tf.toScreenY(seg.y1));
         ctx.lineTo(tf.toScreenX(seg.x2), tf.toScreenY(seg.y2));
         ctx.stroke();
+        ctx.lineWidth = 2 * dpr;
+        ctx.strokeStyle = '#d97706';
+        ctx.stroke();
         ctx.restore();
+        continue;
       }
-
-      ctx.lineWidth = isSelectedHinge ? 2 * dpr : dpr;
-      ctx.strokeStyle = isSelectedHinge ? '#d97706' : (vectorEditing&&vectorSelection?.type==='line'&&vectorSelection.kind==='fold'&&vectorSelection.index===index?'#99002e':(seg.strokeColor || '#e5007d'));
-      ctx.beginPath();ctx.moveTo(tf.toScreenX(seg.x1),tf.toScreenY(seg.y1));ctx.lineTo(tf.toScreenX(seg.x2),tf.toScreenY(seg.y2));ctx.stroke();
+      const col = index === selFoldIdx ? '#99002e' : (seg.strokeColor || '#e5007d');
+      let batch = foldBatches.get(col);
+      if (!batch) { batch = []; foldBatches.set(col, batch); }
+      batch.push(seg);
+    }
+    ctx.lineWidth = dpr;
+    for (const [col, segs] of foldBatches.entries()) {
+      ctx.strokeStyle = col;
+      ctx.beginPath();
+      for (let i = 0; i < segs.length; i++) {
+        const seg = segs[i];
+        ctx.moveTo(tf.toScreenX(seg.x1), tf.toScreenY(seg.y1));
+        ctx.lineTo(tf.toScreenX(seg.x2), tf.toScreenY(seg.y2));
+      }
+      ctx.stroke();
     }
 
     if (state.selectedHinges?.size && model.hinges) {
@@ -3314,7 +3698,6 @@
         ctx.restore();
       }
     }
-    drawVectorDraft(ctx,tf,dpr);
 
     // 5. Dibujar Flechas y Cotas (L, W, H) - Regidas por el switch de 3 estados (Ocultas, Principales, Todas)
     const dimMode = state.dimensionDisplayMode || 'main';
@@ -3477,16 +3860,26 @@
       }
     }
 
-    // 7. Puntero estilo AutoCAD sobre el lienzo de dibujo
-    if (lastCanvas2DMouse.over && !state.view2D.isDragging) {
-      const cx = (vectorEditing && vectorPointer?.snapped) ? tf.toScreenX(vectorPointer.x) : lastCanvas2DMouse.screenX;
-      const cy = (vectorEditing && vectorPointer?.snapped) ? tf.toScreenY(vectorPointer.y) : lastCanvas2DMouse.screenY;
-      if (Number.isFinite(cx) && Number.isFinite(cy)) {
-        drawAutoCadCrosshair(ctx, cx, cy, dpr);
-      }
-    }
+    // 7. Reglas CAD en milímetros (superior e izquierda) en la capa base cacheada
+    drawCanvasRulers(ctx, tf, dpr);
 
     ctx.restore();
+
+    if (canUseBaseCache && ctx !== screenCtx && baseLayer2DCanvas) {
+      baseLayer2DCacheKey = cacheKey;
+      baseLayer2DDirty = false;
+      screenCtx.save();
+      screenCtx.clearRect(0, 0, canvas.width, canvas.height);
+      screenCtx.drawImage(baseLayer2DCanvas, 0, 0);
+      drawClippedVectorDraft(screenCtx, tf, dpr);
+      drawRulerCursorIndicators(screenCtx, tf, dpr);
+      screenCtx.restore();
+    } else {
+      screenCtx.save();
+      drawClippedVectorDraft(screenCtx, tf, dpr);
+      drawRulerCursorIndicators(screenCtx, tf, dpr);
+      screenCtx.restore();
+    }
   }
 
   // ============================================================================
@@ -3647,6 +4040,7 @@
   }
 
   function updateSelectionHighlight() {
+    mark3DDirty();
     for (const [fid, item] of faceMeshMap.entries()) {
       const inActiveFoldStep = Boolean(state.activeFoldOrderStep && state.customFoldOrder?.[fid] === state.activeFoldOrderStep);
       item.cutOutline.visible = state.showCutLines3D || inActiveFoldStep || (state.selectingChamferFlaps && state.selectedFaceIds.includes(fid));
@@ -3662,6 +4056,7 @@
   // CÁMARA Y PRESETS DE VISTA 3D
   // ============================================================================
   function fitCameraToModel(instant = false, preserveDirection = false) {
+    mark3DDirty();
     if (!dielineRootGroup || !camera || !controls) return;
     dielineRootGroup.updateMatrixWorld(true);
     const box = new THREE.Box3().setFromObject(dielineRootGroup);
@@ -3808,7 +4203,8 @@
       details: document.getElementById('drawer-tab-details'),
       parts: document.getElementById('drawer-tab-parts'),
       info: document.getElementById('drawer-tab-info'),
-      more: document.getElementById('drawer-tab-more')
+      more: document.getElementById('drawer-tab-more'),
+      cotas: document.getElementById('drawer-tab-cotas')
     };
 
     railTabs.forEach(btn => {
@@ -4322,6 +4718,7 @@
     bindCheck('chk-wireframe', 'showWireframe', () => rebuild3DMesh());
     bindCheck('chk-crease-3d', 'showCreaseLines3D', () => {
       for (const item of faceMeshMap.values()) item.creaseLines.visible = state.showCreaseLines3D;
+      mark3DDirty();
     });
     bindCheck('chk-cut-3d', 'showCutLines3D', () => updateSelectionHighlight());
     bindCheck('chk-grid-3d', 'showGrid', () => {
@@ -4424,6 +4821,7 @@
   }
 
   function update3DGridTheme(dark = isDarkTheme()) {
+    mark3DDirty();
     if (!scene || typeof THREE === 'undefined' || !THREE.GridHelper) return;
     if (gridHelper) {
       scene.remove(gridHelper);
@@ -5714,6 +6112,7 @@
   let moveCopyRepeatDist = null;
   let lastMoveDist = null;
   let moveShiftHeld = false;
+  let moveCtrlHeld = false;
   let lastCanvas2DMouse = { x: 0, y: 0, screenX: NaN, screenY: NaN, over: false };
   function commitPenPath(path) {
     if (!state.dieline || !path || !Array.isArray(path.nodes) || path.nodes.length < 2) return;
@@ -5866,6 +6265,7 @@
     moveCopyRepeatDist = null;
     lastMoveDist = null;
     moveShiftHeld = false;
+    moveCtrlHeld = false;
     updateParallelLockedUI();
     updateMoveLockedUI();
     document.getElementById('vector-btn-guide-h')?.classList?.add?.('active');
@@ -6330,7 +6730,12 @@
     }
     return [...(model.cutSegments || []), ...(model.foldSegments || [])];
   }
-  function computeArrayLiveAngle(center, items, pointerPt, snap15 = false) {
+  function getArrayAngleSnapStep(ctrlHeld, shiftHeld) {
+    if (ctrlHeld) return 5;
+    if (shiftHeld) return 1;
+    return 0;
+  }
+  function computeArrayLiveAngle(center, items, pointerPt, snapStepDeg = 0) {
     if (!center || !pointerPt) return 0;
     const segs = getArrayPreviewSegments(state.dieline, items);
     let sx = 0, sy = 0, n = 0;
@@ -6350,7 +6755,8 @@
     let deg = (curRad - refRad) * 180 / Math.PI;
     while (deg > 180) deg -= 360;
     while (deg <= -180) deg += 360;
-    if (snap15) deg = Math.round(deg / 15) * 15;
+    const step = Number(snapStepDeg) || 0;
+    if (step > 0) deg = Math.round(deg / step) * step;
     return +deg.toFixed(2);
   }
   function applyActiveArray(overrideAngleDeg = null) {
@@ -6359,9 +6765,10 @@
       return false;
     }
     const typedDeg = parseOptionalFinite('vector-array-angle');
+    const snapStep = getArrayAngleSnapStep(moveCtrlHeld, moveShiftHeld);
     const angleDeg = overrideAngleDeg !== null
       ? overrideAngleDeg
-      : (typedDeg !== null ? typedDeg : (vectorPointer ? computeArrayLiveAngle(vectorDraft.arrayCenter, vectorDraft.arrayItems, vectorPointer, moveShiftHeld) : null));
+      : (typedDeg !== null ? typedDeg : (vectorPointer ? computeArrayLiveAngle(vectorDraft.arrayCenter, vectorDraft.arrayItems, vectorPointer, snapStep) : null));
     if (angleDeg === null || !Number.isFinite(angleDeg) || Math.abs(angleDeg) < 1e-4) {
       vectorMessage('Mueve el ratón o escribe un ángulo distinto de 0°.');
       return false;
@@ -6554,7 +6961,8 @@
           return;
         }
         const typedDeg = parseOptionalFinite('vector-array-angle');
-        const angleDeg = typedDeg !== null ? typedDeg : computeArrayLiveAngle(vectorDraft.arrayCenter, vectorDraft.arrayItems, p, Boolean(e.shiftKey || moveShiftHeld));
+        const snapStep = getArrayAngleSnapStep(Boolean(e.ctrlKey || moveCtrlHeld), Boolean(e.shiftKey || moveShiftHeld));
+        const angleDeg = typedDeg !== null ? typedDeg : computeArrayLiveAngle(vectorDraft.arrayCenter, vectorDraft.arrayItems, p, snapStep);
         applyActiveArray(angleDeg);
         return;
       }
@@ -7337,7 +7745,8 @@
       const cxScreen = tf.toScreenX(center.x), cyScreen = tf.toScreenY(center.y);
       const qxScreen = tf.toScreenX(q.x), qyScreen = tf.toScreenY(q.y);
       const typedDeg = parseOptionalFinite('vector-array-angle');
-      const angleDeg = typedDeg !== null ? typedDeg : computeArrayLiveAngle(center, vectorDraft.arrayItems, q, moveShiftHeld);
+      const snapStep = getArrayAngleSnapStep(moveCtrlHeld, moveShiftHeld);
+      const angleDeg = typedDeg !== null ? typedDeg : computeArrayLiveAngle(center, vectorDraft.arrayItems, q, snapStep);
       const copies = Math.max(1, Math.min(360, Math.round(Number(document.getElementById('vector-array-count')?.value) || 1)));
       const segs = getArrayPreviewSegments(state.dieline, vectorDraft.arrayItems);
 
@@ -7386,7 +7795,8 @@
 
       ctx.fillStyle = '#facc15';
       ctx.font = 11.5 * dpr + 'px sans-serif';
-      ctx.fillText(`Array ${angleDeg.toFixed(1)}° × ${copies} copia(s)`, qxScreen + 12 * dpr, qyScreen - 8 * dpr);
+      const snapBadge = snapStep > 0 ? ` (${snapStep}°)` : '';
+      ctx.fillText(`Array ${angleDeg.toFixed(1)}°${snapBadge} × ${copies} copia(s)`, qxScreen + 12 * dpr, qyScreen - 8 * dpr);
       ctx.restore();
       return;
     }
@@ -8880,7 +9290,11 @@
 
       if (e.key === 'Shift' && vectorEditing && ((vectorTool === 'move' && vectorDraft?.moveRef) || (vectorTool === 'array' && vectorDraft?.arrayCenter))) {
         moveShiftHeld = true;
-        render2FDieline();
+        scheduleRender2D(false);
+      }
+      if (e.key === 'Control' && vectorEditing && vectorTool === 'array' && vectorDraft?.arrayCenter) {
+        moveCtrlHeld = true;
+        scheduleRender2D(false);
       }
 
       // Ctrl + G: agrupar selección; Ctrl + Shift + G: desagrupar
@@ -9171,7 +9585,15 @@
     window.addEventListener('keyup', e => {
       if (e.key === 'Shift' && moveShiftHeld) {
         moveShiftHeld = false;
-        if (vectorEditing && vectorTool === 'move' && vectorDraft?.moveRef) render2FDieline();
+        if (vectorEditing && ((vectorTool === 'move' && vectorDraft?.moveRef) || (vectorTool === 'array' && vectorDraft?.arrayCenter))) {
+          scheduleRender2D(false);
+        }
+      }
+      if (e.key === 'Control' && moveCtrlHeld) {
+        moveCtrlHeld = false;
+        if (vectorEditing && vectorTool === 'array' && vectorDraft?.arrayCenter) {
+          scheduleRender2D(false);
+        }
       }
     });
     document.getElementById('vector-apply-kind').onclick=()=>{if(!vectorLine())return;try {const model=VectorCAD.classify(state.dieline,vectorSelection,document.getElementById('vector-kind').value==='fold'?'fold':'cut');vectorSelection=null;commitVectorEdit(model);}catch(error){vectorMessage(error.message);}};
@@ -10042,6 +10464,7 @@
     ctx.restore();
   }
   function refreshArtworkAtlas(model){
+    mark3DDirty();
     const layers=getArtworkList();
     if(!model||!layers.length)return;
     const bounds=model.bounds,ratio=Math.min(2048/Math.max(bounds.width,bounds.height),8);
@@ -10572,9 +10995,10 @@
       setMasterFold(nextFold);
     }
 
-    if (controls) controls.update();
-    if (renderer && scene && camera) {
+    const controlsChanged = controls ? Boolean(controls.update()) : false;
+    if ((needs3DRender || state.isPlaying || controlsChanged) && renderer && scene && camera) {
       renderer.render(scene, camera);
+      needs3DRender = false;
     }
   }
 })();
