@@ -2889,13 +2889,8 @@
             vectorSelection = { type: 'multi', box: finalBox, items: finalItems };
             vectorRefreshControls();
             vectorMessage(selectSameColor
-              ? `${finalItems.length} trazos del mismo color seleccionados.`
-              : `${finalItems.length} trazos seleccionados. Introduce x y o pulsa Shift + M.`);
-            const xyInput = document.getElementById('vector-box-xy');
-            if (xyInput) {
-              xyInput.focus();
-              xyInput.select();
-            }
+              ? `${finalItems.length} trazos del mismo color seleccionados. Pulsa G para mover o Supr para borrar.`
+              : `${finalItems.length} trazos seleccionados. Pulsa G para mover, R para hendido, Ctrl+G para agrupar o Supr para borrar.`);
           } else {
             vectorSelection = null;
             vectorRefreshControls();
@@ -9469,6 +9464,18 @@
         } else if (e.key === 'Enter') {
           e.preventDefault();
           applyBoxMoveOrCopy();
+        } else if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'g' || e.key === 'G')) {
+          e.preventDefault();
+          e.stopPropagation();
+          xyInput.blur();
+          if (state.dieline) {
+            if (!vectorEditing) toggle(true);
+            setVectorTool('move');
+            const originPt = lastCanvas2DMouse.over
+              ? { x: lastCanvas2DMouse.x, y: lastCanvas2DMouse.y }
+              : (vectorSelection?.box ? { x: (vectorSelection.box.minX + vectorSelection.box.maxX) * 0.5, y: (vectorSelection.box.minY + vectorSelection.box.maxY) * 0.5 } : { x: 0, y: 0 });
+            startMoveAtPoint(originPt);
+          }
         }
       };
     }
@@ -9650,18 +9657,24 @@
         }
       }
 
-      // Tecla G: 1ª vez agarra el vector más cercano; 2ª vez mueve solo el extremo más cercano; 3ª vez prolonga sin cambiar el ángulo
+      // Tecla G: 1ª vez agarra la selección múltiple o el vector más cercano; 2ª vez mueve extremo; 3ª vez prolonga en su ángulo
       if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'g' || e.key === 'G') && !isTypingInInput) {
         if (vectorEditing && vectorTool === 'move' && vectorDraft?.moveRef) {
           e.preventDefault();
           cycleMoveMode();
           return;
         }
-        if (lastCanvas2DMouse.over && state.dieline) {
+        const hasMultiSel = vectorSelection?.type === 'multi' && Array.isArray(vectorSelection.items) && vectorSelection.items.length > 0;
+        if ((lastCanvas2DMouse.over || hasMultiSel) && state.dieline) {
           e.preventDefault();
           if (!vectorEditing) toggle(true);
           setVectorTool('move');
-          startMoveAtPoint({ x: lastCanvas2DMouse.x, y: lastCanvas2DMouse.y });
+          const pt = lastCanvas2DMouse.over
+            ? { x: lastCanvas2DMouse.x, y: lastCanvas2DMouse.y }
+            : (vectorSelection?.box
+                ? { x: (vectorSelection.box.minX + vectorSelection.box.maxX) * 0.5, y: (vectorSelection.box.minY + vectorSelection.box.maxY) * 0.5 }
+                : { x: lastCanvas2DMouse.x, y: lastCanvas2DMouse.y });
+          startMoveAtPoint(pt);
           return;
         }
       }
