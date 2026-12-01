@@ -104,8 +104,7 @@
     const minY=Math.min(p1.y,p2.y),maxY=Math.max(p1.y,p2.y);
     if(maxX-minX<0.1||maxY-minY<0.1)throw Error('El rectángulo debe medir al menos 0,1 mm de ancho y alto.');
     const m=normalize(model);
-    const group='rect-'+Date.now()+'-'+Math.random().toString(36).slice(2);
-    const extra={type:kind==='fold'?'FOLD':'CUT',vectorGroup:group,vectorCreated:true};
+    const extra={type:kind==='fold'?'FOLD':'CUT',vectorCreated:true};
     const pts=[
       {x:minX,y:minY},
       {x:maxX,y:minY},
@@ -417,6 +416,21 @@
     const s=segs[ref.index];
     if(!s)throw Error('No se encontró el trazo a mover.');
     s.x1+=dx;s.y1+=dy;s.x2+=dx;s.y2+=dy;
+    return {model:m,entityType:'segment'};
+  }
+
+  function moveSegmentEndpoint(model,ref,endKey,newPt){
+    if(!ref||ref.type==='guide')throw Error('Selecciona una línea para mover su extremo.');
+    if(!newPt||!Number.isFinite(newPt.x)||!Number.isFinite(newPt.y))throw Error('Punto destino no válido.');
+    const m=normalize(model);
+    const segs=list(m,ref.kind||'cut')||[];
+    const s=segs[ref.index];
+    if(!s)throw Error('No se encontró el trazo.');
+    const fixed=endKey==='a'?{x:s.x2,y:s.y2}:{x:s.x1,y:s.y1};
+    if(distance(fixed,newPt)<0.05)throw Error('El trazo debe medir al menos 0,05 mm.');
+    if(endKey==='a'){s.x1=newPt.x;s.y1=newPt.y;}
+    else{s.x2=newPt.x;s.y2=newPt.y;}
+    delete s.vectorGroup;
     return {model:m,entityType:'segment'};
   }
 
@@ -1425,5 +1439,5 @@
     }
     return engine.enforceFlapLengthLimit(m);
   }
-  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,findNearestReference,parallelDistanceToPoint,parallelEntityPreview,addParallelEntity,parallelGuideParams,addParallelGuide,evalCubicBezier,sampleBezierPathPoints,upsertBezierPath,hitBezierControl,getReferenceSegments,moveReference,copyReference,eraseSegmentSpan,selectConnectedChain,selectShortestConnectedPath,groupSegments,ungroupSegments,setStrokeColor,setSegmentsColor,clearStrokeColors,mirrorSegments,rotateArraySegments,deleteGuide,clearGuides,collide,intersectPreview,intersectLines,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
+  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,findNearestReference,parallelDistanceToPoint,parallelEntityPreview,addParallelEntity,parallelGuideParams,addParallelGuide,evalCubicBezier,sampleBezierPathPoints,upsertBezierPath,hitBezierControl,getReferenceSegments,moveReference,moveSegmentEndpoint,copyReference,eraseSegmentSpan,selectConnectedChain,selectShortestConnectedPath,groupSegments,ungroupSegments,setStrokeColor,setSegmentsColor,clearStrokeColors,mirrorSegments,rotateArraySegments,deleteGuide,clearGuides,collide,intersectPreview,intersectLines,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
 });

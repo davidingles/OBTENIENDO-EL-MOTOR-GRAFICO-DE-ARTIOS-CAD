@@ -495,3 +495,39 @@ test('VectorCAD Array circular (rotateArraySegments) y rueda del ratón en input
   const paletteIdx = html.indexOf('id="canvas-stroke-palette"');
   assert.ok(quickIdx > 0 && paletteIdx > quickIdx, 'Los botones rápidos deben ir a la izquierda de la paleta de 6 colores');
 });
+
+test('Rectángulo selecciona lados individuales (Shift+clic selecciona cadena unida) y G×2 / G×3 mueven extremo o prolongan', () => {
+  // 1. Rectángulo sin vectorGroup automático: clic selecciona 1 solo lado; Shift+clic selecciona los 4 lados unidos
+  let m = blankModel();
+  m = VectorCAD.rectangle(m, { x: 0, y: 0 }, { x: 100, y: 100 }, 'cut');
+  assert.equal(m.cutSegments.length, 4);
+  for (const seg of m.cutSegments) {
+    assert.equal(seg.vectorGroup, undefined, 'Cada lado del rectángulo debe ser seleccionable individualmente');
+  }
+  const singleSegs = VectorCAD.getReferenceSegments(m, { type: 'line', kind: 'cut', index: 1 });
+  assert.equal(singleSegs.length, 1);
+
+  const chain = VectorCAD.selectShortestConnectedPath(m, { kind: 'cut', index: 1 }, { kind: 'cut', index: 1 });
+  assert.equal(chain.items.length, 4, 'Shift+clic sobre un lado unido debe seleccionar los 4 lados conectados');
+
+  // 2. moveSegmentEndpoint (G×2 y G×3): mueve solo el extremo elegido y deja fijo el opuesto
+  let ml = blankModel();
+  ml = VectorCAD.addLine(ml, { x: 0, y: 0 }, { x: 30, y: 40 }, 'cut'); // longitud 50, dirección (0.6, 0.8)
+  // G×2: mover extremo 'b' libremente a (60, 10) dejando 'a' en (0, 0)
+  const movedEnd = VectorCAD.moveSegmentEndpoint(ml, { kind: 'cut', index: 0 }, 'b', { x: 60, y: 10 });
+  assert.equal(movedEnd.model.cutSegments[0].x1, 0);
+  assert.equal(movedEnd.model.cutSegments[0].y1, 0);
+  assert.equal(movedEnd.model.cutSegments[0].x2, 60);
+  assert.equal(movedEnd.model.cutSegments[0].y2, 10);
+
+  // G×3: prolongar extremo 'b' +50 mm sobre la misma recta (0.6, 0.8) -> (60, 80) manteniendo ángulo exacto
+  const extended = VectorCAD.moveSegmentEndpoint(ml, { kind: 'cut', index: 0 }, 'b', { x: 60, y: 80 });
+  assert.equal(extended.model.cutSegments[0].x1, 0);
+  assert.equal(extended.model.cutSegments[0].y1, 0);
+  assert.equal(extended.model.cutSegments[0].x2, 60);
+  assert.equal(extended.model.cutSegments[0].y2, 80);
+
+  const appJs = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+  assert.match(appJs, /function cycleMoveMode\(/);
+  assert.match(appJs, /function computeMoveEndpointTarget\(/);
+});

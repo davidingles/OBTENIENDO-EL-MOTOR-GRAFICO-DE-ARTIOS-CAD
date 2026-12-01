@@ -6611,6 +6611,46 @@
     }
     return { dx: rawDx, dy: rawDy, orthoAxis: null };
   }
+  function computeMoveEndpointTarget(draft, cursorPt, typedDist = null, forceOrtho = false) {
+    const fixedPt = draft.fixedPt;
+    const origEnd = draft.endPt;
+    const cur = cursorPt || origEnd;
+    if (draft.moveMode === 'slide') {
+      const vx = origEnd.x - fixedPt.x;
+      const vy = origEnd.y - fixedPt.y;
+      const origLen = Math.hypot(vx, vy) || 1;
+      const ux = vx / origLen;
+      const uy = vy / origLen;
+      let newLen;
+      if (typedDist !== null && Number.isFinite(typedDist) && typedDist > 0) {
+        const dot = (cur.x - origEnd.x) * ux + (cur.y - origEnd.y) * uy;
+        const sign = dot < -0.5 ? -1 : 1;
+        newLen = Math.max(0.1, origLen + sign * typedDist);
+      } else {
+        const proj = (cur.x - fixedPt.x) * ux + (cur.y - fixedPt.y) * uy;
+        newLen = Math.max(0.1, proj);
+      }
+      const newEnd = { x: fixedPt.x + ux * newLen, y: fixedPt.y + uy * newLen };
+      return { fixedPt, origEnd, newEnd, ux, uy, origLen, newLen, deltaLen: newLen - origLen };
+    }
+    // Modo 'endpoint' (G×2): mueve solo el extremo más cercano dejando fijo el otro extremo
+    let newEnd;
+    if (typedDist !== null && Number.isFinite(typedDist) && typedDist > 0) {
+      const { dx, dy } = computeMoveDelta(origEnd, cur, typedDist, forceOrtho);
+      newEnd = { x: origEnd.x + dx, y: origEnd.y + dy };
+    } else if (forceOrtho) {
+      const dx = cur.x - fixedPt.x;
+      const dy = cur.y - fixedPt.y;
+      newEnd = Math.abs(dx) >= Math.abs(dy)
+        ? { x: cur.x, y: fixedPt.y }
+        : { x: fixedPt.x, y: cur.y };
+    } else {
+      newEnd = { x: cur.x, y: cur.y };
+    }
+    const newLen = Math.hypot(newEnd.x - fixedPt.x, newEnd.y - fixedPt.y);
+    const angleDeg = ((Math.atan2(-(newEnd.y - fixedPt.y), newEnd.x - fixedPt.x) * 180 / Math.PI) + 360) % 360;
+    return { fixedPt, origEnd, newEnd, newLen, angleDeg };
+  }
   function startMoveAtPoint(pt) {
     if (!state.dieline || !pt) return false;
     const ref = VectorCAD.findNearestReference(state.dieline, pt);
@@ -6618,10 +6658,25 @@
       vectorMessage('No hay ningún vector o guía cerca para mover.');
       return false;
     }
+    let endKey = null, endPt = null, fixedPt = null;
+    if (ref.type !== 'guide') {
+      const seg = VectorCAD.get(state.dieline, ref);
+      if (seg) {
+        const d1 = Math.hypot(pt.x - seg.x1, pt.y - seg.y1);
+        const d2 = Math.hypot(pt.x - seg.x2, pt.y - seg.y2);
+        endKey = d1 <= d2 ? 'a' : 'b';
+        endPt = endKey === 'a' ? { x: seg.x1, y: seg.y1 } : { x: seg.x2, y: seg.y2 };
+        fixedPt = endKey === 'a' ? { x: seg.x2, y: seg.y2 } : { x: seg.x1, y: seg.y1 };
+      }
+    }
     vectorDraft = {
       moveRef: ref,
       origin: { x: pt.x, y: pt.y },
-      lastCursor: { x: pt.x, y: pt.y }
+      lastCursor: { x: pt.x, y: pt.y },
+      moveMode: 'whole',
+      endKey,
+      endPt,
+      fixedPt
     };
     vectorPointer = pt;
     const distInp = document.getElementById('vector-move-dist');
@@ -6629,15 +6684,69 @@
     vectorRefreshControls();
     vectorMessage(moveCopyRepeatDist > 0
       ? `Vector agarrado (Copiar ${moveCopyRepeatDist} mm activo). Mueve el ratón en la dirección deseada y haz clic.`
-      : 'Vector agarrado. Clic: deposita libre (Shift: ortogonal) · Escribir cifra + Enter: distancia ortogonal · Ctrl+Shift+S: copiar y repetir.');
+      : 'Vector agarrado (G×1: todo · G×2: extremo · G×3: prolongar en su ángulo). Clic: depositar · Cifra + Enter: distancia.');
+    return true;
+  }
+  function cycleMoveMode() {
+    if (!vectorDraft?.moveRef) return false;
+    if (vectorDraft.moveRef.type === 'guide' || !vectorDraft.endKey) {
+      vectorMessage('Las guías infinitas solo se desplazan completas.');
+      return false;
+    }
+    const curMode = vectorDraft.moveMode || 'whole';
+    if (curMode === 'whole') {
+      vectorDraft.moveMode = 'endpoint';
+      vectorMessage('Mover extremo (G×2): mueve solo el extremo más cercano dejando fijo el opuesto. Pulsa G otra vez para prolongar en su ángulo.');
+    } else if (curMode === 'endpoint') {
+      vectorDraft.moveMode = 'slide';
+      vectorMessage('Prolongar trazo (G×3): alarga o acorta por el extremo más cercano sin cambiar su ángulo. Clic o cifra + Enter.');
+    } else {
+      vectorDraft.moveMode = 'whole';
+      vectorMessage('Mover trazo completo (G×1).');
+    }
+    scheduleRender2D(false);
     return true;
   }
   function applyActiveMove(clickPt = null, isCopyOverride = null, forceOrtho = false) {
     if (!state.dieline || !vectorDraft?.moveRef) return false;
-    const isCopy = isCopyOverride !== null ? Boolean(isCopyOverride) : Boolean(moveCopyRepeatDist !== null && moveCopyRepeatDist > 0);
     const typedDist = parseOptionalPositive('vector-move-dist');
-    const activeDist = typedDist || (moveCopyRepeatDist > 0 ? moveCopyRepeatDist : null);
     const cursor = clickPt || vectorDraft.lastCursor || vectorPointer || lastCanvas2DMouse;
+    const mode = vectorDraft.moveMode || 'whole';
+
+    if ((mode === 'endpoint' || mode === 'slide') && vectorDraft.endKey && vectorDraft.fixedPt && vectorDraft.endPt) {
+      const target = computeMoveEndpointTarget(vectorDraft, cursor, typedDist, forceOrtho);
+      if (Math.hypot(target.newEnd.x - vectorDraft.endPt.x, target.newEnd.y - vectorDraft.endPt.y) < 1e-4) {
+        vectorDraft = null;
+        const distInp = document.getElementById('vector-move-dist');
+        if (distInp && !(moveCopyRepeatDist > 0)) distInp.value = '';
+        render2FDieline();
+        return false;
+      }
+      try {
+        const res = VectorCAD.moveSegmentEndpoint(state.dieline, vectorDraft.moveRef, vectorDraft.endKey, target.newEnd);
+        vectorDraft = null;
+        vectorSelection = null;
+        const distInp = document.getElementById('vector-move-dist');
+        if (distInp) {
+          if (!(moveCopyRepeatDist > 0)) distInp.value = '';
+          if (document.activeElement === distInp && typeof distInp.blur === 'function') distInp.blur();
+        }
+        commitVectorEdit(res.model);
+        if (mode === 'slide') {
+          const signStr = target.deltaLen >= 0 ? '+' : '';
+          vectorMessage(`Trazo prolongado ${signStr}${target.deltaLen.toFixed(1)} mm (longitud: ${target.newLen.toFixed(1)} mm, ángulo conservado).`);
+        } else {
+          vectorMessage(`Extremo desplazado (longitud: ${target.newLen.toFixed(1)} mm · ${target.angleDeg.toFixed(1)}°).`);
+        }
+        return true;
+      } catch (err) {
+        vectorMessage(err.message || String(err));
+        return false;
+      }
+    }
+
+    const isCopy = isCopyOverride !== null ? Boolean(isCopyOverride) : Boolean(moveCopyRepeatDist !== null && moveCopyRepeatDist > 0);
+    const activeDist = typedDist || (moveCopyRepeatDist > 0 ? moveCopyRepeatDist : null);
     const { dx, dy, orthoAxis } = computeMoveDelta(vectorDraft.origin, cursor, activeDist, forceOrtho);
     const movedDist = Math.hypot(dx, dy);
     if (movedDist < 1e-4) {
@@ -7644,41 +7753,92 @@
         }
         ctx.stroke();
 
-        // Si ya está agarrado, dibujar el fantasma desplazado
+        // Si ya está agarrado, dibujar el fantasma desplazado (modo todo, extremo o prolongar)
         if (hasGrabbed) {
           const isEditingDist = document.activeElement?.id === 'vector-move-dist';
           if (!isEditingDist && vectorPointer) {
             vectorDraft.lastCursor = { x: vectorPointer.x, y: vectorPointer.y };
           }
           const typedDist = parseOptionalPositive('vector-move-dist');
-          const activeDist = typedDist || (moveCopyRepeatDist > 0 ? moveCopyRepeatDist : null);
           const curPt = isEditingDist ? (vectorDraft.lastCursor || vectorPointer) : vectorPointer;
-          const { dx, dy, orthoAxis } = computeMoveDelta(vectorDraft.origin, curPt, activeDist, moveShiftHeld);
+          const mode = vectorDraft.moveMode || 'whole';
 
-          const isCopyMode = moveCopyRepeatDist !== null && moveCopyRepeatDist > 0;
-          ctx.strokeStyle = isCopyMode ? '#38bdf8' : '#22c55e';
-          ctx.lineWidth = 1.8 * dpr;
-          ctx.setLineDash([6 * dpr, 4 * dpr]);
-          ctx.beginPath();
-          if (ref.type === 'guide') {
-            const sx0 = tf.toScreenX(ref.p0.x + dx), sy0 = tf.toScreenY(ref.p0.y + dy);
-            ctx.moveTo(sx0 - ref.v.x * diag, sy0 - ref.v.y * diag);
-            ctx.lineTo(sx0 + ref.v.x * diag, sy0 + ref.v.y * diag);
-          } else {
-            for (const s of segs) {
-              ctx.moveTo(tf.toScreenX(s.x1 + dx), tf.toScreenY(s.y1 + dy));
-              ctx.lineTo(tf.toScreenX(s.x2 + dx), tf.toScreenY(s.y2 + dy));
+          if ((mode === 'endpoint' || mode === 'slide') && vectorDraft.endKey && vectorDraft.fixedPt && vectorDraft.endPt) {
+            const target = computeMoveEndpointTarget(vectorDraft, curPt, typedDist, moveShiftHeld);
+            const fx = tf.toScreenX(target.fixedPt.x), fy = tf.toScreenY(target.fixedPt.y);
+            const nx = tf.toScreenX(target.newEnd.x), ny = tf.toScreenY(target.newEnd.y);
+
+            // En modo Prolongar (G×3), dibujar una línea guía tenue con el ángulo bloqueado
+            if (mode === 'slide') {
+              ctx.strokeStyle = 'rgba(34, 211, 238, 0.35)';
+              ctx.lineWidth = 1.2 * dpr;
+              ctx.setLineDash([4 * dpr, 4 * dpr]);
+              ctx.beginPath();
+              ctx.moveTo(fx - target.ux * diag, fy - target.uy * diag);
+              ctx.lineTo(fx + target.ux * diag, fy + target.uy * diag);
+              ctx.stroke();
             }
+
+            // Trazo fantasma desde el extremo fijo hasta el nuevo extremo
+            ctx.strokeStyle = mode === 'slide' ? '#22d3ee' : '#f59e0b';
+            ctx.lineWidth = 2.2 * dpr;
+            ctx.setLineDash([6 * dpr, 4 * dpr]);
+            ctx.beginPath();
+            ctx.moveTo(fx, fy);
+            ctx.lineTo(nx, ny);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Marca del extremo fijo (ancla) y del extremo móvil
+            ctx.fillStyle = '#ffffff';
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 1.3 * dpr;
+            ctx.beginPath();
+            ctx.arc(fx, fy, 4 * dpr, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = mode === 'slide' ? '#22d3ee' : '#f59e0b';
+            ctx.beginPath();
+            ctx.arc(nx, ny, 4.5 * dpr, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = mode === 'slide' ? '#22d3ee' : '#fbbf24';
+            ctx.font = 11.5 * dpr + 'px sans-serif';
+            const label = mode === 'slide'
+              ? `Prolongar (G×3): ${target.deltaLen >= 0 ? '+' : ''}${target.deltaLen.toFixed(1)} mm (L ${target.newLen.toFixed(1)} mm)`
+              : `Extremo (G×2): L ${target.newLen.toFixed(1)} mm · ${target.angleDeg.toFixed(1)}°`;
+            ctx.fillText(label, nx + 10 * dpr, ny - 8 * dpr);
+          } else {
+            const activeDist = typedDist || (moveCopyRepeatDist > 0 ? moveCopyRepeatDist : null);
+            const { dx, dy, orthoAxis } = computeMoveDelta(vectorDraft.origin, curPt, activeDist, moveShiftHeld);
+
+            const isCopyMode = moveCopyRepeatDist !== null && moveCopyRepeatDist > 0;
+            ctx.strokeStyle = isCopyMode ? '#38bdf8' : '#22c55e';
+            ctx.lineWidth = 1.8 * dpr;
+            ctx.setLineDash([6 * dpr, 4 * dpr]);
+            ctx.beginPath();
+            if (ref.type === 'guide') {
+              const sx0 = tf.toScreenX(ref.p0.x + dx), sy0 = tf.toScreenY(ref.p0.y + dy);
+              ctx.moveTo(sx0 - ref.v.x * diag, sy0 - ref.v.y * diag);
+              ctx.lineTo(sx0 + ref.v.x * diag, sy0 + ref.v.y * diag);
+            } else {
+              for (const s of segs) {
+                ctx.moveTo(tf.toScreenX(s.x1 + dx), tf.toScreenY(s.y1 + dy));
+                ctx.lineTo(tf.toScreenX(s.x2 + dx), tf.toScreenY(s.y2 + dy));
+              }
+            }
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = isCopyMode ? '#38bdf8' : '#4ade80';
+            ctx.font = 11.5 * dpr + 'px sans-serif';
+            const prefix = isCopyMode ? '📋 ' : '';
+            const label = orthoAxis
+              ? `${prefix}${orthoAxis === 'x' ? '↔' : '↕'} ${Math.hypot(dx, dy).toFixed(1)} mm`
+              : `${prefix}ΔX ${dx.toFixed(1)} · ΔY ${(-dy).toFixed(1)} mm`;
+            ctx.fillText(label, tf.toScreenX(vectorDraft.origin.x + dx) + 10 * dpr, tf.toScreenY(vectorDraft.origin.y + dy) - 8 * dpr);
           }
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.fillStyle = isCopyMode ? '#38bdf8' : '#4ade80';
-          ctx.font = 11.5 * dpr + 'px sans-serif';
-          const prefix = isCopyMode ? '📋 ' : '';
-          const label = orthoAxis
-            ? `${prefix}${orthoAxis === 'x' ? '↔' : '↕'} ${Math.hypot(dx, dy).toFixed(1)} mm`
-            : `${prefix}ΔX ${dx.toFixed(1)} · ΔY ${(-dy).toFixed(1)} mm`;
-          ctx.fillText(label, tf.toScreenX(vectorDraft.origin.x + dx) + 10 * dpr, tf.toScreenY(vectorDraft.origin.y + dy) - 8 * dpr);
         }
         ctx.restore();
       }
@@ -9448,8 +9608,13 @@
         }
       }
 
-      // Tecla G: activa herramienta Mover y agarra inmediatamente el vector más cercano cuando el cursor está sobre el canvas
+      // Tecla G: 1ª vez agarra el vector más cercano; 2ª vez mueve solo el extremo más cercano; 3ª vez prolonga sin cambiar el ángulo
       if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'g' || e.key === 'G') && !isTypingInInput) {
+        if (vectorEditing && vectorTool === 'move' && vectorDraft?.moveRef) {
+          e.preventDefault();
+          cycleMoveMode();
+          return;
+        }
         if (lastCanvas2DMouse.over && state.dieline) {
           e.preventDefault();
           if (!vectorEditing) toggle(true);
