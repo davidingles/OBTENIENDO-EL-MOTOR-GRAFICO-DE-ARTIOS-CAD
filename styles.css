@@ -3177,42 +3177,6 @@ html[data-theme="dark"] .header-active-model-modified {
   }
 }
 
-/* Opciones y atajos de la herramienta activa, debajo del plano. */
-.vector-tool-hint {
-  flex: 0 0 auto;
-  min-height: 26px;
-  padding: 5px 12px;
-  border-top: 1px solid #dce3eb;
-  background: #f8fafc;
-  color: #64748b;
-  font-size: 11px;
-  line-height: 16px;
-  white-space: nowrap;
-  overflow-x: auto;
-}
-.rectangle-dialog {
-  width: min(340px, calc(100vw - 32px));
-  padding: 22px;
-  border: 1px solid #cbd5e1;
-  border-radius: 12px;
-  background: #fff;
-  color: #1e293b;
-  box-shadow: 0 16px 60px #0003;
-}
-.rectangle-dialog::backdrop { background: #0f172a66; }
-.rectangle-dialog h3 { margin: 0 0 8px; }
-.rectangle-dialog p { font-size: 12px; color: #64748b; }
-.rectangle-dialog label { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 12px 0; font-size: 13px; }
-.rectangle-dialog input { width: 140px; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; background: transparent; color: inherit; }
-.rectangle-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-.rectangle-dialog button { padding: 8px 12px; border: 1px solid #94a3b8; border-radius: 6px; background: #f1f5f9; color: #1e293b; cursor: pointer; }
-.rectangle-dialog button[type="submit"] { background: #0284c7; border-color: #0284c7; color: #fff; }
-#rectangle-error { min-height: 16px; color: #dc2626; }
-html[data-theme="dark"] .vector-tool-hint { background: #0e1624; border-color: #263347; color: #94a3b8; }
-html[data-theme="dark"] .rectangle-dialog { background: #111827; border-color: #334155; color: #e2e8f0; }
-html[data-theme="dark"] .rectangle-dialog p { color: #94a3b8; }
-html[data-theme="dark"] .rectangle-dialog input { border-color: #475569; }
-
 /* ============================================================================
    ORDEN DE PLEGADO POR CARAS (EN CONTROL DE HENDIDOS)
    ============================================================================ */
@@ -3319,3 +3283,429 @@ html[data-theme="dark"] .rectangle-dialog input { border-color: #475569; }
 html[data-theme="dark"] .fold-order-step-row.active .fold-order-step-title {
   color: #38bdf8;
 }
+
+/* ============================================================================
+   BARRA MODAL HORIZONTAL INFERIOR PARA HERRAMIENTAS DE DIBUJO
+   ============================================================================ */
+.canvas-2d-stage .vector-tool-modal {
+  position: absolute;
+  top: auto;
+  bottom: 14px;
+  left: 84px;
+  right: 122px;
+  width: auto;
+  max-width: calc(100% - 206px);
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px 14px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 26px rgba(10, 18, 30, 0.28);
+  z-index: 25;
+  font-size: 12px;
+  color: #1e293b;
+}
+
+.canvas-2d-stage .vector-tool-modal[hidden] {
+  display: none !important;
+}
+
+.canvas-2d-stage .vector-modal-header {
+  display: inline-flex;
+  align-items: center;
+  margin: 0;
+  padding: 0 12px 0 0;
+  border-bottom: none;
+  border-right: 1px solid #d8e2ec;
+  flex-shrink: 0;
+}
+
+.canvas-2d-stage .vector-modal-title {
+  font-weight: 700;
+  font-size: 12.5px;
+  white-space: nowrap;
+  color: #0f172a;
+}
+
+.canvas-2d-stage .vector-modal-fields {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.canvas-2d-stage .vector-modal-fields[hidden] {
+  display: none !important;
+}
+
+.canvas-2d-stage .vector-modal-fields label {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  white-space: nowrap;
+  font-weight: 500;
+  color: #334155;
+}
+
+.canvas-2d-stage .vector-modal-fields input[type="text"],
+.canvas-2d-stage .vector-modal-fields input[type="number"] {
+  width: 78px;
+  padding: 5px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 12px;
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.canvas-2d-stage .vector-modal-fields #vector-box-xy {
+  width: 96px;
+  font-family: monospace;
+  border-color: #0788c6;
+}
+
+.canvas-2d-stage .vector-modal-fields #vector-scale-origin {
+  width: 118px;
+}
+
+.canvas-2d-stage .vector-modal-row {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.canvas-2d-stage .vector-modal-row label {
+  flex: 0 0 auto;
+  flex-direction: row;
+  align-items: center;
+}
+
+.canvas-2d-stage .vector-modal-row input {
+  width: 70px !important;
+}
+
+.canvas-2d-stage .vector-modal-actions {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.canvas-2d-stage .vector-modal-actions button {
+  flex: 0 0 auto;
+  width: auto;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.canvas-2d-stage .vector-dim-type-selector,
+.canvas-2d-stage .vector-guide-orient-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+}
+
+.canvas-2d-stage .vector-guide-orient-group .btn-dim-chip {
+  padding: 5px 10px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.canvas-2d-stage .vector-selection-badge {
+  font-weight: 600;
+  color: #0284c7;
+  white-space: nowrap;
+  margin: 0;
+}
+
+.canvas-2d-stage .vector-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.canvas-2d-stage .vector-modal-hint {
+  margin: 0;
+  font-size: 10.5px;
+  color: #64748b;
+  opacity: 0.68;
+  flex: 1 1 180px;
+  min-width: 140px;
+  line-height: 1.28;
+}
+
+.canvas-2d-stage .vector-modal-close {
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 2px 6px !important;
+}
+
+html[data-theme="dark"] .canvas-2d-stage .vector-tool-modal {
+  background: rgba(20, 27, 38, 0.96);
+  border-color: rgba(71, 85, 105, 0.65);
+  color: #e2e8f0;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+html[data-theme="dark"] .canvas-2d-stage .vector-modal-header {
+  border-right-color: #334155;
+}
+
+html[data-theme="dark"] .canvas-2d-stage .vector-modal-title {
+  color: #f1f5f9;
+}
+
+html[data-theme="dark"] .canvas-2d-stage .vector-modal-fields label {
+  color: #cbd5e1;
+}
+
+html[data-theme="dark"] .canvas-2d-stage .vector-modal-fields input[type="text"],
+html[data-theme="dark"] .canvas-2d-stage .vector-modal-fields input[type="number"] {
+  background: #0f172a;
+  border-color: #334155;
+  color: #f1f5f9;
+}
+
+html[data-theme="dark"] .canvas-2d-stage .vector-modal-hint {
+  color: #94a3b8;
+}
+
+html[data-theme="dark"] .canvas-2d-stage .vector-modal-close {
+  color: #94a3b8;
+}
+
+html[data-theme="dark"] .canvas-2d-stage .vector-modal-close:hover {
+  color: #f8fafc;
+}
+
+/* Botón Esc en la barra inferior de herramientas */
+.canvas-2d-stage .btn-vector-modal-esc {
+  margin-left: auto;
+  flex-shrink: 0;
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid #cbd5e1;
+  background: #f1f5f9;
+  color: #0f172a;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+.canvas-2d-stage .btn-vector-modal-esc:hover {
+  background: #ef4444;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+.canvas-2d-stage .btn-vector-modal-esc + .vector-modal-close {
+  margin-left: 4px;
+}
+html[data-theme="dark"] .canvas-2d-stage .btn-vector-modal-esc {
+  background: #1e293b;
+  border-color: #475569;
+  color: #f1f5f9;
+}
+html[data-theme="dark"] .canvas-2d-stage .btn-vector-modal-esc:hover {
+  background: #dc2626;
+  border-color: #ef4444;
+  color: #ffffff;
+}
+
+/* Badge de distancia fijada en Paralelo (Ctrl+Shift+S) */
+.vector-parallel-locked-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(2, 132, 199, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  color: #0284c7;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.vector-parallel-locked-badge.hidden {
+  display: none !important;
+}
+html[data-theme="dark"] .vector-parallel-locked-badge {
+  color: #38bdf8;
+}
+
+/* Botón Modo ZEN (abajo a la derecha del canvas: modo concentración) */
+.btn-canvas-vicente {
+  position: absolute;
+  bottom: 18px;
+  left: auto;
+  right: 18px;
+  z-index: 6;
+  width: auto;
+  min-width: 92px;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 2px solid #15803d;
+  background: #16a34a;
+  color: #ffffff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(22, 163, 74, 0.34);
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
+  user-select: none;
+}
+.btn-canvas-vicente:hover {
+  background: #15803d;
+  border-color: #166534;
+  transform: scale(1.05);
+}
+.btn-canvas-vicente.active,
+body.vicente-focus-mode .btn-canvas-vicente {
+  background: #dc2626;
+  border-color: #b91c1c;
+  box-shadow: 0 6px 20px rgba(220, 38, 38, 0.45);
+}
+.btn-canvas-vicente.active:hover,
+body.vicente-focus-mode .btn-canvas-vicente:hover {
+  background: #b91c1c;
+  border-color: #991b1b;
+}
+.btn-canvas-vicente:active {
+  transform: scale(0.96);
+}
+
+/* Modo Vicente activo: oculta visor 3D y panel izquierdo de opciones, manteniendo los iconos de la barra vertical */
+body.vicente-focus-mode #drawer-panel,
+body.vicente-focus-mode .right-floating-container {
+  display: none !important;
+}
+
+/* Controles de la herramienta Fill en la barra inferior */
+.vector-fill-color-input {
+  width: 34px !important;
+  height: 26px;
+  padding: 2px !important;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.vector-fill-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.vector-fill-swatch {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(148, 163, 184, 0.55);
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+.vector-fill-swatch:hover {
+  transform: scale(1.14);
+}
+.vector-fill-swatch.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px #0284c7;
+}
+.vector-fill-opacity-slider {
+  width: 78px;
+  accent-color: #0284c7;
+  cursor: pointer;
+}
+
+/* Barra de herramientas en 2 filas con iconos/botones un poco más grandes */
+#vector-controls.vector-dock-bar .vector-tools {
+  display: grid;
+  grid-template-columns: repeat(12, auto);
+  gap: 5px;
+  align-items: stretch;
+  margin-bottom: 0;
+}
+#vector-controls.vector-dock-bar .vector-tools button {
+  font-size: 13px;
+  padding: 5px 10px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.right-floating-container {
+  top: 86px;
+}
+
+/* Fila superior izquierda: leyenda Corte/Hendido + 6 círculos de color de trazo */
+.canvas-top-left-bar {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.canvas-top-left-bar .dieline-legend-card {
+  position: static;
+  top: auto;
+  left: auto;
+}
+.canvas-stroke-palette {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
+}
+html[data-theme="dark"] .canvas-stroke-palette {
+  background: rgba(15, 23, 42, 0.88);
+  border-color: rgba(71, 85, 105, 0.55);
+}
+.canvas-color-dot {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(148, 163, 184, 0.55);
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+}
+.canvas-color-dot:hover {
+  transform: scale(1.16);
+}
+.canvas-color-dot.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px #0284c7;
+  transform: scale(1.1);
+}
+
+
+
+
+
+

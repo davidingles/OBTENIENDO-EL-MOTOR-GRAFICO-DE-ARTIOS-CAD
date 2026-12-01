@@ -762,19 +762,27 @@
           <span class="vector-bar-sep" aria-hidden="true"></span>
 
           <div class="vector-tools" role="group" aria-label="Herramientas de vectores">
-            <button id="vector-tool-select" type="button" class="active">↖ Seleccionar</button>
-            <button id="vector-tool-dimension" type="button">📏 Acotar</button>
-            <button id="vector-tool-line" type="button">╱ Línea</button>
-            <button id="vector-tool-rectangle" type="button">▭ Rectángulo</button>
-            <button id="vector-tool-parallel" type="button">∥ Paralelos</button>
-            <button id="vector-tool-circle" type="button">◯ Círculo</button>
-            <button id="vector-tool-handle" type="button">▭ Asa</button>
-            <button id="vector-tool-extend" type="button">↗ Extender</button>
-            <button id="vector-tool-trim" type="button">↙ Contraer</button>
-            <button id="vector-tool-chamfer" type="button">⌁ Chaflán</button>
-            <button id="vector-tool-fillet" type="button">◜ Radio</button>
-            <button id="vector-tool-scale" type="button">⤢ Escalar</button>
-            <button id="vector-tool-erase" type="button" title="Arrastra un rectángulo para borrar todas las líneas cruzadas por él">⌫ Borrar</button>
+            <button id="vector-tool-select" type="button" class="active" title="Seleccionar trazos, guías o cotas (Atajo: S sobre el canvas · Shift + 2º clic: selecciona todos los vectores unidos · Esc vuelve aquí)">↖ Seleccionar</button>
+            <button id="vector-tool-move" type="button" title="Mover o copiar el vector más cercano (Atajo: G sobre el canvas · Shift: ortogonal · Ctrl+Shift+S: copiar y repetir)">✥ Mover</button>
+            <button id="vector-tool-dimension" type="button" title="Acotar distancias ortogonales en X o Y">📏 Acotar</button>
+            <button id="vector-tool-line" type="button" title="Dibujar líneas encadenadas (Atajo: L sobre el canvas · Shift: ortogonal · Esc: terminar)">╱ Línea</button>
+            <button id="vector-tool-pen" type="button" title="Pluma Bézier: clic para vértice, clic+arrastrar para manejadores de curva (imán a extremos)">✒ Pluma</button>
+            <button id="vector-tool-rect" type="button" title="Dibujar rectángulo a mano (2 clics) o por ancho y alto exactos (Shift: cuadrado)">▭ Rectángulo</button>
+            <button id="vector-tool-circle" type="button" title="Dibujar círculo a mano (centro y borde) o por radio/diámetro exacto">◯ Círculo</button>
+            <button id="vector-tool-handle" type="button" title="Dibujar asa a mano (2 clics) o por medidas exactas">⬭ Asa</button>
+            <button id="vector-tool-fill" type="button" title="Rellenar de color el interior de cualquier figura cerrada (Alt+clic quita el relleno)">🪣 Fill</button>
+            <button id="vector-tool-stroke" type="button" title="Dar color personalizado a cualquier trazo o grupo (Alt+clic restaura el color original)">✎ Trazo</button>
+            <button id="vector-tool-guide" type="button" title="Línea guía infinita horizontal, vertical o con ángulo (Espacio: alterna Horizontal/Vertical)">┼ Guía</button>
+            <button id="vector-tool-parallel" type="button" title="Paralelo del mismo tipo (línea, círculo o guía): 1er clic referencia, 2º clic o teclear distancia (Ctrl+Shift+S: repetir)">∥ Paralelo</button>
+            <button id="vector-tool-mirror" type="button" title="Espejo / Array simétrico: haz clic en la línea o guía que servirá de eje">⇆ Espejo</button>
+            <button id="vector-tool-group" type="button" title="Agrupar selección (Ctrl+G) o desagrupar (Ctrl+Shift+G)">⊞ Grupo</button>
+            <button id="vector-tool-smart-trim" type="button" title="Trim: borra el vector más cercano o solo el tramo entre cruces más próximo al cursor (Atajo: T sobre el canvas)">⇥ Trim</button>
+            <button id="vector-tool-extend" type="button" title="Extender el extremo más cercano de una línea hasta colisionar (Atajo: F sobre el canvas)">↗ Extender</button>
+            <button id="vector-tool-trim" type="button" title="Contraer un extremo de una línea hasta la primera intersección">↙ Contraer</button>
+            <button id="vector-tool-chamfer" type="button" title="Crear chaflán recto entre dos líneas que forman esquina">⌁ Chaflán</button>
+            <button id="vector-tool-fillet" type="button" title="Crear esquina redondeada con radio entre dos líneas">◜ Radio</button>
+            <button id="vector-tool-scale" type="button" title="Escalar el diseño o la selección por un factor">⤢ Escalar</button>
+            <button id="vector-tool-erase" type="button" title="Borrar líneas haciendo clic o arrastrando un rectángulo (Atajo: B sobre el canvas)">⌫ Borrar</button>
             <button id="vector-tool-erase-partial" type="button" title="Arrastra un rectángulo para borrar solo la parte de las líneas dentro del rectángulo">✂ Borrado parcial</button>
           </div>
 
@@ -804,130 +812,30 @@
             <p id="vector-status" class="vector-sr-only" role="status">Exportar descarga el plano sin guardar en la biblioteca.</p>
           </div>
         </div>
-
-        <!-- Modal discreto de medidas de herramienta (Línea / Círculo / Asa / Mover y Copiar) -->
-        <div id="vector-tool-modal" class="vector-tool-modal" hidden>
-          <div class="vector-modal-header">
-            <span id="vector-modal-title" class="vector-modal-title">Medidas</span>
-            <button id="vector-modal-close" type="button" class="vector-modal-close" aria-label="Cerrar modal">✕</button>
-          </div>
-
-          <!-- Campos de Línea -->
-          <div id="vector-modal-line-fields" class="vector-modal-fields" hidden>
-            <label>Longitud fija (mm)
-              <input id="vector-line-len" type="text" inputmode="decimal" placeholder="Libre">
-            </label>
-            <p class="vector-modal-hint">💡 <strong>Shift (Mayús)</strong>: fuerza trazo ortogonal en los ejes. Se pega a los vectores como un imán.</p>
-          </div>
-
-          <!-- Campos de Círculo -->
-          <div id="vector-modal-circle-fields" class="vector-modal-fields" hidden>
-            <label>Radio (mm)
-              <input id="vector-circle-radius" type="text" inputmode="decimal" value="12">
-            </label>
-            <label>Diámetro (mm)
-              <input id="vector-circle-diam" type="text" inputmode="decimal" value="24">
-            </label>
-            <p class="vector-modal-hint">Haz clic en el lienzo para colocar el círculo con medidas exactas. El imán se pega a extremos y puntos medios.</p>
-          </div>
-
-          <!-- Campos de Asa -->
-          <div id="vector-modal-handle-fields" class="vector-modal-fields" hidden>
-            <label>Ancho del asa (mm)
-              <input id="vector-handle-width" type="text" inputmode="decimal" value="80">
-            </label>
-            <label>Alto del asa (mm)
-              <input id="vector-handle-height" type="text" inputmode="decimal" value="25">
-            </label>
-            <label>Radio esquinas (mm)
-              <input id="vector-handle-radius" type="text" inputmode="decimal" value="8">
-            </label>
-            <p class="vector-modal-hint">Haz clic en el lienzo para colocar el asa centrada en el cursor. Se imanta al troquel.</p>
-          </div>
-
-          <!-- Campos de Agujero / Asa seleccionada (Mover, Copiar, Medidas) -->
-          <div id="vector-modal-hole-fields" class="vector-modal-fields" hidden>
-            <div class="vector-modal-row">
-              <label>Ancho (mm) <input id="vector-modal-hole-w" type="text" inputmode="decimal"></label>
-              <label>Alto (mm) <input id="vector-modal-hole-h" type="text" inputmode="decimal"></label>
-            </div>
-            <div class="vector-modal-row">
-              <label>Desplazamiento ΔX (mm) <input id="vector-hole-dx" type="text" inputmode="decimal" value="0"></label>
-              <label>Desplazamiento ΔY (mm) <input id="vector-hole-dy" type="text" inputmode="decimal" value="0"></label>
-            </div>
-            <div class="vector-modal-actions">
-              <button id="vector-btn-move-hole" type="button" class="btn-primary-blue">Mover</button>
-              <button id="vector-btn-copy-hole" type="button" class="btn-outline">Copiar</button>
-              <button id="vector-btn-delete-hole" type="button" class="btn-danger-outline">Eliminar</button>
-            </div>
-            <p class="vector-modal-hint">También puedes arrastrar el asa por el troquel con el ratón. Mantén Mayús para mover ortogonal.</p>
-          </div>
-
-          <!-- Campos para Selección por Rectángulo (Shift + M) -->
-          <div id="vector-modal-box-fields" class="vector-modal-fields" hidden>
-            <div id="vector-box-count-badge" class="vector-selection-badge" style="font-weight:600;color:#0788c6;margin-bottom:8px;">0 trazos seleccionados</div>
-            <label>x , y
-              <input id="vector-box-xy" type="text" placeholder="-20 0" value="-20 0" style="width:110px;font-family:monospace;font-size:13px;padding:6px;border:1px solid #0788c6;border-radius:4px;">
-            </label>
-            <label class="vector-checkbox-label" style="display:flex;align-items:center;gap:8px;margin:8px 0;cursor:pointer;">
-              <input id="vector-box-is-copy" type="checkbox">
-              <span>Crear copia (duplicar)</span>
-            </label>
-            <div class="vector-modal-actions">
-              <button id="vector-btn-apply-box" type="button" class="btn-primary-blue">Mover / Copiar (Shift + M)</button>
-              <button id="vector-btn-cancel-box" type="button" class="btn-outline">Cerrar</button>
-            </div>
-            <button id="vector-btn-delete-box" type="button" class="btn-danger-outline" style="width:100%;margin-top:8px;">🗑️ Borrar selección (Supr)</button>
-            <p class="vector-modal-hint">Introduce dos medidas separadas por espacio: <strong>x y</strong> (ej: <code>-20 0</code>). X negativo: izquierda. Y negativo: abajo. <strong>Supr</strong>: borrar selección.</p>
-          </div>
-
-          <!-- Campos para Cota / Herramienta Acotar -->
-          <div id="vector-modal-dim-fields" class="vector-modal-fields" hidden>
-            <div id="vector-dim-val-badge" class="vector-selection-badge" style="font-weight:600;color:#0284c7;margin-bottom:8px;">Cota seleccionada</div>
-            <div class="vector-dim-type-selector" style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:4px;margin-bottom:10px;">
-              <button id="vector-btn-dim-type-l" type="button" class="btn-dim-chip active" data-dim-type="L">L</button>
-              <button id="vector-btn-dim-type-w" type="button" class="btn-dim-chip" data-dim-type="W">W</button>
-              <button id="vector-btn-dim-type-h" type="button" class="btn-dim-chip" data-dim-type="H">H</button>
-              <button id="vector-btn-dim-type-free" type="button" class="btn-dim-chip" data-dim-type="Libre">Libre</button>
-            </div>
-            <div class="vector-modal-actions" style="display:flex;flex-direction:column;gap:6px;">
-              <button id="vector-btn-delete-dim" type="button" class="btn-danger-outline" style="width:100%;">🗑️ Borrar cota (Supr)</button>
-              <button id="vector-btn-add-dim" type="button" class="btn-primary-blue" style="width:100%;">➕ Añadir cota</button>
-            </div>
-            <p id="vector-dim-hint" class="vector-modal-hint" style="margin-top:8px;">Pulsa 'Añadir cota' y marca 2 puntos en el lienzo para trazar la cota.</p>
-          </div>
-
-          <!-- Campos de Escalar -->
-          <div id="vector-modal-scale-fields" class="vector-modal-fields" hidden>
-            <label>Origen (x , y)
-              <div style="display:flex;gap:4px;align-items:center;">
-                <input id="vector-scale-origin" type="text" placeholder="Centro del diseño" style="width:130px;font-size:12px;padding:5px;border:1px solid #d5dce5;border-radius:4px;">
-                <button id="vector-btn-scale-reset-origin" type="button" class="btn-outline" title="Usar centro del diseño" style="padding:4px 7px;font-size:11px;">Centro</button>
-              </div>
-            </label>
-            <label>Factor de multiplicación
-              <input id="vector-scale-factor" type="text" inputmode="decimal" value="1" placeholder="Ej: 10 o 9,6 * 10">
-            </label>
-            <div class="vector-modal-actions">
-              <button id="vector-btn-apply-scale" type="button" class="btn-primary-blue">Aplicar escala</button>
-              <button id="vector-btn-cancel-scale" type="button" class="btn-outline">Cerrar</button>
-            </div>
-            <p class="vector-modal-hint">Haz clic en el lienzo para elegir el origen (con imán). Si no eliges ninguno, se usa el centro del diseño.</p>
-          </div>
-        </div>
       </div>
 
       <!-- Área principal del lienzo 2D bajo la barra integrada -->
       <div class="canvas-2d-stage">
-        <!-- Leyenda superior izquierda (Corte, Hendido) -->
-        <div class="dieline-legend-card">
-          <div class="legend-entry">
-            <span class="legend-swatch trim"></span>
-            <span class="legend-text">Corte</span>
+        <!-- Leyenda superior izquierda (Corte, Hendido) + 6 colores rápidos de trazo -->
+        <div class="canvas-top-left-bar">
+          <div class="dieline-legend-card">
+            <div class="legend-entry">
+              <span class="legend-swatch trim"></span>
+              <span class="legend-text">Corte</span>
+            </div>
+            <div class="legend-entry">
+              <span class="legend-swatch crease"></span>
+              <span class="legend-text">Hendido</span>
+            </div>
           </div>
-          <div class="legend-entry">
-            <span class="legend-swatch crease"></span>
-            <span class="legend-text">Hendido</span>
+
+          <div id="canvas-stroke-palette" class="canvas-stroke-palette" role="group" aria-label="Color activo de trazo">
+            <button type="button" class="canvas-color-dot" data-palette-color="#facc15" style="background:#facc15" title="Amarillo"></button>
+            <button type="button" class="canvas-color-dot" data-palette-color="#22c55e" style="background:#22c55e" title="Verde"></button>
+            <button type="button" class="canvas-color-dot active" data-palette-color="#009ee3" style="background:#009ee3" title="Azul (Corte por defecto)"></button>
+            <button type="button" class="canvas-color-dot" data-palette-color="#e5007d" style="background:#e5007d" title="Magenta (Hendido · Atajo R)"></button>
+            <button type="button" class="canvas-color-dot" data-palette-color="#ffffff" style="background:#ffffff" title="Blanco"></button>
+            <button type="button" class="canvas-color-dot" data-palette-color="#a855f7" style="background:#a855f7" title="Morado"></button>
           </div>
         </div>
 
@@ -991,10 +899,303 @@
         <!-- Lienzo HTML5 interactivo (Pan, Zoom, Cotas, Selección) -->
         <canvas id="canvas-2d"></canvas>
 
+        <!-- Botón Modo ZEN (abajo a la derecha del canvas: modo concentración) -->
+        <button id="btn-vicente-mode" type="button" class="btn-canvas-vicente" aria-pressed="false" title="Modo ZEN: oculta el visor 3D y las opciones de la izquierda para concentrarse en el dibujo">Modo ZEN</button>
+
         <!-- Botón redondo verde Reset (abajo a la izquierda del canvas) -->
         <button id="btn-app-reset" type="button" class="btn-canvas-reset" title="Reiniciar la aplicación como al abrir por primera vez" aria-label="Reset: reiniciar la aplicación al estado inicial">Reset</button>
+
+        <!-- Barra modal horizontal inferior para medidas y parámetros de herramientas -->
+        <div id="vector-tool-modal" class="vector-tool-modal" hidden>
+          <div class="vector-modal-header">
+            <span id="vector-modal-title" class="vector-modal-title">Medidas</span>
+          </div>
+
+          <!-- Campos de Línea -->
+          <div id="vector-modal-line-fields" class="vector-modal-fields" hidden>
+            <label>Longitud (mm)
+              <input id="vector-line-len" type="text" inputmode="decimal" placeholder="Libre">
+            </label>
+            <label>Ángulo (°)
+              <input id="vector-line-angle" type="text" inputmode="decimal" placeholder="Libre">
+            </label>
+            <p class="vector-modal-hint">Clic inicio y fin para trazar libre, o indica longitud/ángulo (1 uso). Atajo: <strong>L</strong>. <strong>Mayús</strong>: ortogonal.</p>
+          </div>
+
+          <!-- Campos de Rectángulo -->
+          <div id="vector-modal-rect-fields" class="vector-modal-fields" hidden>
+            <label>Ancho (mm)
+              <input id="vector-rect-width" type="text" inputmode="decimal" placeholder="Libre">
+            </label>
+            <label>Alto (mm)
+              <input id="vector-rect-height" type="text" inputmode="decimal" placeholder="Libre">
+            </label>
+            <p class="vector-modal-hint">Deja vacío para dibujar a mano (2 clics) o indica ancho y alto exactos. <strong>Mayús</strong>: cuadrado.</p>
+          </div>
+
+          <!-- Campos de Círculo -->
+          <div id="vector-modal-circle-fields" class="vector-modal-fields" hidden>
+            <label>Radio (mm)
+              <input id="vector-circle-radius" type="text" inputmode="decimal" placeholder="Libre">
+            </label>
+            <label>Diámetro (mm)
+              <input id="vector-circle-diam" type="text" inputmode="decimal" placeholder="Libre">
+            </label>
+            <p class="vector-modal-hint">Deja vacío para dibujar a mano (clic centro y borde) o indica radio/diámetro exacto.</p>
+          </div>
+
+          <!-- Campos de Asa -->
+          <div id="vector-modal-handle-fields" class="vector-modal-fields" hidden>
+            <label>Ancho (mm)
+              <input id="vector-handle-width" type="text" inputmode="decimal" placeholder="Libre">
+            </label>
+            <label>Alto (mm)
+              <input id="vector-handle-height" type="text" inputmode="decimal" placeholder="Libre">
+            </label>
+            <label>Radio esquinas (mm)
+              <input id="vector-handle-radius" type="text" inputmode="decimal" placeholder="Auto">
+            </label>
+            <p class="vector-modal-hint">Deja ancho y alto vacíos para dibujar el asa a mano (2 clics) o indica medidas exactas.</p>
+          </div>
+
+          <!-- Campos de Guía infinita -->
+          <div id="vector-modal-guide-fields" class="vector-modal-fields" hidden>
+            <div class="vector-guide-orient-group" role="group" aria-label="Orientación de la guía">
+              <button id="vector-btn-guide-h" type="button" class="btn-dim-chip active" data-guide-orient="h">— Horizontal</button>
+              <button id="vector-btn-guide-v" type="button" class="btn-dim-chip" data-guide-orient="v">| Vertical</button>
+            </div>
+            <label id="vector-guide-angle-label">Ángulo (°)
+              <input id="vector-guide-angle" type="text" inputmode="decimal" placeholder="Libre">
+            </label>
+            <div class="vector-modal-actions">
+              <button id="vector-btn-clear-guides" type="button" class="btn-danger-outline">Borrar guías</button>
+            </div>
+            <p class="vector-modal-hint">Haz clic en el lienzo para colocar la guía. <strong>Espacio</strong>: alterna Horizontal / Vertical.</p>
+          </div>
+
+          <!-- Campos de Pluma Bézier -->
+          <div id="vector-modal-pen-fields" class="vector-modal-fields" hidden>
+            <div class="vector-modal-actions">
+              <button id="vector-btn-pen-finish" type="button" class="btn-primary-blue">Terminar trazo</button>
+              <button id="vector-btn-pen-close" type="button" class="btn-outline">Cerrar figura</button>
+            </div>
+            <p class="vector-modal-hint">Clic: vértice · Clic+arrastrar: sacar manejadores de curva. Arrastra cualquier manejador visible para editarlo (<strong>Alt</strong>: ángulo independiente). <strong>Enter</strong>: terminar.</p>
+          </div>
+
+          <!-- Campos de Fill (Relleno de color) -->
+          <div id="vector-modal-fill-fields" class="vector-modal-fields" hidden>
+            <label>Color
+              <input id="vector-fill-color" type="color" value="#38bdf8" class="vector-fill-color-input">
+            </label>
+            <div class="vector-fill-swatches" role="group" aria-label="Colores rápidos">
+              <button type="button" class="vector-fill-swatch active" data-fill-color="#38bdf8" style="background:#38bdf8" title="Azul celeste"></button>
+              <button type="button" class="vector-fill-swatch" data-fill-color="#22c55e" style="background:#22c55e" title="Verde"></button>
+              <button type="button" class="vector-fill-swatch" data-fill-color="#eab308" style="background:#eab308" title="Amarillo"></button>
+              <button type="button" class="vector-fill-swatch" data-fill-color="#f97316" style="background:#f97316" title="Naranja"></button>
+              <button type="button" class="vector-fill-swatch" data-fill-color="#ef4444" style="background:#ef4444" title="Rojo"></button>
+              <button type="button" class="vector-fill-swatch" data-fill-color="#a855f7" style="background:#a855f7" title="Morado"></button>
+              <button type="button" class="vector-fill-swatch" data-fill-color="#ffffff" style="background:#ffffff" title="Blanco"></button>
+              <button type="button" class="vector-fill-swatch" data-fill-color="#d4a373" style="background:#d4a373" title="Cartón Kraft"></button>
+            </div>
+            <label>Opacidad
+              <input id="vector-fill-opacity" type="range" min="15" max="100" step="5" value="80" class="vector-fill-opacity-slider">
+            </label>
+            <div class="vector-modal-actions">
+              <button id="vector-btn-fill-clear" type="button" class="btn-danger-outline">Borrar rellenos</button>
+            </div>
+            <p class="vector-modal-hint">Haz clic dentro de cualquier figura cerrada para rellenarla. <strong>Alt+clic</strong> quita el relleno de esa zona.</p>
+          </div>
+
+          <!-- Campos de Trazo (Color de trazos) -->
+          <div id="vector-modal-stroke-fields" class="vector-modal-fields" hidden>
+            <label>Color trazo
+              <input id="vector-stroke-color" type="color" value="#facc15" class="vector-fill-color-input">
+            </label>
+            <div class="vector-fill-swatches" role="group" aria-label="Colores rápidos de trazo">
+              <button type="button" class="vector-fill-swatch vector-stroke-swatch active" data-stroke-color="#facc15" style="background:#facc15" title="Amarillo"></button>
+              <button type="button" class="vector-fill-swatch vector-stroke-swatch" data-stroke-color="#22c55e" style="background:#22c55e" title="Verde"></button>
+              <button type="button" class="vector-fill-swatch vector-stroke-swatch" data-stroke-color="#f97316" style="background:#f97316" title="Naranja"></button>
+              <button type="button" class="vector-fill-swatch vector-stroke-swatch" data-stroke-color="#ef4444" style="background:#ef4444" title="Rojo"></button>
+              <button type="button" class="vector-fill-swatch vector-stroke-swatch" data-stroke-color="#a855f7" style="background:#a855f7" title="Morado"></button>
+              <button type="button" class="vector-fill-swatch vector-stroke-swatch" data-stroke-color="#ffffff" style="background:#ffffff" title="Blanco"></button>
+              <button type="button" class="vector-fill-swatch vector-stroke-swatch" data-stroke-color="#009ee3" style="background:#009ee3" title="Azul corte"></button>
+              <button type="button" class="vector-fill-swatch vector-stroke-swatch" data-stroke-color="#e5007d" style="background:#e5007d" title="Magenta hendido"></button>
+            </div>
+            <div class="vector-modal-actions">
+              <button id="vector-btn-stroke-reset" type="button" class="btn-danger-outline">Restaurar trazos</button>
+            </div>
+            <p class="vector-modal-hint">Haz clic sobre cualquier trazo o grupo para cambiarle el color. <strong>Alt+clic</strong> restaura su color original.</p>
+          </div>
+
+          <!-- Campos de Espejo / Array -->
+          <div id="vector-modal-mirror-fields" class="vector-modal-fields" hidden>
+            <div class="vector-guide-orient-group" role="group" aria-label="Orientación del eje de espejo">
+              <button id="vector-btn-mirror-v" type="button" class="btn-dim-chip active" data-mirror-orient="v">| Eje Vertical</button>
+              <button id="vector-btn-mirror-h" type="button" class="btn-dim-chip" data-mirror-orient="h">— Eje Horizontal</button>
+            </div>
+            <label class="vector-checkbox-label">
+              <input id="vector-mirror-copy" type="checkbox" checked>
+              <span>Crear copia</span>
+            </label>
+            <label>Copias (Array)
+              <input id="vector-mirror-count" type="number" min="1" max="50" step="1" value="1">
+            </label>
+            <p class="vector-modal-hint">Coloca la guía de eje haciendo clic en el lienzo para aplicar el espejo (se imanta a vértices y guías).</p>
+          </div>
+
+          <!-- Campos de Grupo -->
+          <div id="vector-modal-group-fields" class="vector-modal-fields" hidden>
+            <div class="vector-modal-actions">
+              <button id="vector-btn-group" type="button" class="btn-primary-blue">Agrupar (Ctrl+G)</button>
+              <button id="vector-btn-ungroup" type="button" class="btn-outline">Desagrupar (Ctrl+Shift+G)</button>
+            </div>
+            <p class="vector-modal-hint">Selecciona varios trazos (arrastrando o Shift+clic) y pulsa <strong>Ctrl+G</strong> para agruparlos o <strong>Ctrl+Shift+G</strong> para desagrupar.</p>
+          </div>
+
+          <!-- Campos de Mover (atajo G sobre el canvas) -->
+          <div id="vector-modal-move-fields" class="vector-modal-fields" hidden>
+            <label>Distancia (mm)
+              <input id="vector-move-dist" type="text" inputmode="decimal" placeholder="Libre">
+            </label>
+            <label class="vector-checkbox-label">
+              <input id="vector-move-copy-repeat" type="checkbox">
+              <span>Copiar y repetir</span>
+            </label>
+            <span id="vector-move-locked-badge" class="vector-parallel-locked-badge hidden"></span>
+            <div class="vector-modal-actions">
+              <button id="vector-btn-apply-move" type="button" class="btn-primary-blue">Aplicar</button>
+            </div>
+            <p class="vector-modal-hint"><strong>G</strong>: agarra vector · <strong>Shift</strong>: ortogonal · Escribir cifra + <strong>Enter</strong>: distancia ortogonal · <strong>Ctrl+Shift+S</strong>: copiar y fijar distancia.</p>
+          </div>
+
+          <!-- Campos de Paralelo -->
+          <div id="vector-modal-parallel-fields" class="vector-modal-fields" hidden>
+            <label>Distancia (mm)
+              <input id="vector-parallel-dist" type="text" inputmode="decimal" placeholder="Libre">
+            </label>
+            <label class="vector-checkbox-label">
+              <input id="vector-parallel-repeat" type="checkbox">
+              <span>Repetir distancia</span>
+            </label>
+            <span id="vector-parallel-locked-badge" class="vector-parallel-locked-badge hidden"></span>
+            <div class="vector-modal-actions">
+              <button id="vector-btn-apply-parallel" type="button" class="btn-primary-blue">Aplicar</button>
+            </div>
+            <p class="vector-modal-hint">1er clic: elegir vector · 2º clic: colocar paralelo (o <strong>Espacio</strong> para escribir distancia). <strong>Ctrl+Shift+S</strong>: activar/desactivar Repetir distancia.</p>
+          </div>
+
+          <!-- Campos de Chaflán / Radio -->
+          <div id="vector-modal-corner-fields" class="vector-modal-fields" hidden>
+            <label id="vector-corner-value-label">Medida (mm)
+              <input id="vector-corner-value" type="text" inputmode="decimal" value="5">
+            </label>
+            <p id="vector-corner-hint" class="vector-modal-hint">Indica la medida y pulsa las dos líneas que forman la esquina.</p>
+          </div>
+
+          <!-- Campos genéricos de herramientas (Extender / Contraer / Borrar / Borrado parcial) -->
+          <div id="vector-modal-generic-fields" class="vector-modal-fields" hidden>
+            <p id="vector-generic-hint" class="vector-modal-hint"></p>
+          </div>
+
+          <!-- Campos de Agujero / Asa seleccionada (Mover, Copiar, Medidas) -->
+          <div id="vector-modal-hole-fields" class="vector-modal-fields" hidden>
+            <div class="vector-modal-row">
+              <label>Ancho (mm) <input id="vector-modal-hole-w" type="text" inputmode="decimal"></label>
+              <label>Alto (mm) <input id="vector-modal-hole-h" type="text" inputmode="decimal"></label>
+            </div>
+            <div class="vector-modal-row">
+              <label>ΔX (mm) <input id="vector-hole-dx" type="text" inputmode="decimal" value="0"></label>
+              <label>ΔY (mm) <input id="vector-hole-dy" type="text" inputmode="decimal" value="0"></label>
+            </div>
+            <div class="vector-modal-actions">
+              <button id="vector-btn-move-hole" type="button" class="btn-primary-blue">Mover</button>
+              <button id="vector-btn-copy-hole" type="button" class="btn-outline">Copiar</button>
+              <button id="vector-btn-delete-hole" type="button" class="btn-danger-outline">Eliminar</button>
+            </div>
+          </div>
+
+          <!-- Campos de Seleccionar (rectángulo S, mismo color de trazo y color del vector seleccionado) -->
+          <div id="vector-modal-select-fields" class="vector-modal-fields" hidden>
+            <label class="vector-checkbox-label">
+              <input id="vector-select-same-color" type="checkbox">
+              <span>Mismo color de trazo</span>
+            </label>
+            <div class="vector-fill-swatches" role="group" aria-label="Color del vector seleccionado">
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#facc15" style="background:#facc15" title="Amarillo"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#22c55e" style="background:#22c55e" title="Verde"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#009ee3" style="background:#009ee3" title="Azul"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#e5007d" style="background:#e5007d" title="Magenta (R)"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#ffffff" style="background:#ffffff" title="Blanco"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#a855f7" style="background:#a855f7" title="Morado"></button>
+            </div>
+            <label>Color
+              <input id="vector-select-color-picker" type="color" value="#009ee3" class="vector-fill-color-input">
+            </label>
+            <p class="vector-modal-hint">1er clic: selecciona · 2º clic: deselecciona · Ctrl+clic: añadir/quitar · Shift+clic: cadena entre 1º y último · S: rectángulo (2ª S: mismo color).</p>
+          </div>
+
+          <!-- Campos para Selección por Rectángulo (Shift + M) -->
+          <div id="vector-modal-box-fields" class="vector-modal-fields" hidden>
+            <div id="vector-box-count-badge" class="vector-selection-badge">0 trazos seleccionados</div>
+            <div class="vector-fill-swatches" role="group" aria-label="Color de la selección">
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#facc15" style="background:#facc15" title="Amarillo"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#22c55e" style="background:#22c55e" title="Verde"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#009ee3" style="background:#009ee3" title="Azul"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#e5007d" style="background:#e5007d" title="Magenta (R)"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#ffffff" style="background:#ffffff" title="Blanco"></button>
+              <button type="button" class="vector-fill-swatch vector-select-color-swatch" data-select-color="#a855f7" style="background:#a855f7" title="Morado"></button>
+            </div>
+            <label>x , y
+              <input id="vector-box-xy" type="text" placeholder="-20 0" value="-20 0">
+            </label>
+            <label class="vector-checkbox-label">
+              <input id="vector-box-is-copy" type="checkbox">
+              <span>Duplicar</span>
+            </label>
+            <div class="vector-modal-actions">
+              <button id="vector-btn-apply-box" type="button" class="btn-primary-blue">Mover / Copiar</button>
+              <button id="vector-btn-delete-box" type="button" class="btn-danger-outline">🗑️ Borrar (Supr)</button>
+              <button id="vector-btn-cancel-box" type="button" class="btn-outline">Cerrar</button>
+            </div>
+            <p class="vector-modal-hint">Ctrl+G: agrupar · Ctrl+Shift+G: desagrupar · R: rojo/magenta · Shift+M: mover/copiar.</p>
+          </div>
+
+          <!-- Campos para Cota / Herramienta Acotar -->
+          <div id="vector-modal-dim-fields" class="vector-modal-fields" hidden>
+            <div id="vector-dim-val-badge" class="vector-selection-badge">Cota seleccionada</div>
+            <div class="vector-dim-type-selector">
+              <button id="vector-btn-dim-type-l" type="button" class="btn-dim-chip active" data-dim-type="L">L</button>
+              <button id="vector-btn-dim-type-w" type="button" class="btn-dim-chip" data-dim-type="W">W</button>
+              <button id="vector-btn-dim-type-h" type="button" class="btn-dim-chip" data-dim-type="H">H</button>
+              <button id="vector-btn-dim-type-free" type="button" class="btn-dim-chip" data-dim-type="Libre">Libre</button>
+            </div>
+            <div class="vector-modal-actions">
+              <button id="vector-btn-add-dim" type="button" class="btn-primary-blue">➕ Añadir cota</button>
+              <button id="vector-btn-delete-dim" type="button" class="btn-danger-outline">🗑️ Borrar cota</button>
+            </div>
+            <p id="vector-dim-hint" class="vector-modal-hint">Marca 2 puntos en el lienzo para trazar la cota.</p>
+          </div>
+
+          <!-- Campos de Escalar -->
+          <div id="vector-modal-scale-fields" class="vector-modal-fields" hidden>
+            <label>Origen (x , y)
+              <input id="vector-scale-origin" type="text" placeholder="Centro del diseño">
+              <button id="vector-btn-scale-reset-origin" type="button" class="btn-outline" title="Usar centro del diseño">Centro</button>
+            </label>
+            <label>Factor
+              <input id="vector-scale-factor" type="text" inputmode="decimal" value="1" placeholder="Ej: 10">
+            </label>
+            <div class="vector-modal-actions">
+              <button id="vector-btn-apply-scale" type="button" class="btn-primary-blue">Aplicar escala</button>
+              <button id="vector-btn-cancel-scale" type="button" class="btn-outline">Cerrar</button>
+            </div>
+          </div>
+
+          <button id="vector-modal-esc" type="button" class="btn-vector-modal-esc" title="Soltar herramienta y volver a Seleccionar (Esc)">Esc</button>
+          <button id="vector-modal-close" type="button" class="vector-modal-close" aria-label="Cerrar modal">✕</button>
+        </div>
       </div>
-      <div id="vector-tool-hint" class="vector-tool-hint" role="status" aria-live="polite">Selecciona una herramienta para ver sus opciones.</div>
+
     </section>
 
     <!-- =========================================================================
@@ -1034,16 +1235,6 @@
 
   </main>
 
-  <dialog id="rectangle-dialog" class="rectangle-dialog" aria-labelledby="rectangle-dialog-title">
-    <form id="rectangle-form">
-      <h3 id="rectangle-dialog-title">Rectángulo · Medidas</h3>
-      <p>Desde el punto marcado, en milímetros.</p>
-      <label>X · Ancho <input id="rectangle-x" name="x" type="number" min="0.05" step="any" value="50" required autofocus /></label>
-      <label>Y · Alto <input id="rectangle-y" name="y" type="number" min="0.05" step="any" value="30" required /></label>
-      <p id="rectangle-error" role="status"></p>
-      <div class="rectangle-dialog-actions"><button id="rectangle-cancel" type="button">Cancelar</button><button type="submit">Crear rectángulo</button></div>
-    </form>
-  </dialog>
   <!-- LIBRERÍAS EXTERNAS Y SCRIPTS LOCALES -->
   <script src="assets/libs/three.min.js"></script>
   <script src="assets/libs/OrbitControls.js"></script>
@@ -1207,6 +1398,16 @@
       </div>
     </div>
     <div id="my-models-modal-grid" class="my-models-modal-grid" role="list"></div>
+  </dialog>
+
+  <dialog id="unsaved-changes-dialog" class="cad-import-dialog" aria-labelledby="unsaved-changes-title">
+    <h3 id="unsaved-changes-title">¿Guardar cambios?</h3>
+    <p id="unsaved-changes-message">Has dibujado o modificado el archivo actual. ¿Quieres guardarlo antes de continuar?</p>
+    <div class="cad-import-actions">
+      <button id="unsaved-changes-cancel" type="button" class="btn-outline">Cancelar</button>
+      <button id="unsaved-changes-discard" type="button" class="btn-outline">No guardar</button>
+      <button id="unsaved-changes-save" type="button" class="btn-primary-blue">Guardar</button>
+    </div>
   </dialog>
 
   <div id="app-theme-toast" class="app-theme-toast hidden" role="status" aria-live="polite"></div>

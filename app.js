@@ -250,7 +250,6 @@
   }
 
   function handleUndo() {
-    cancelVectorShape();lastParallel=null;
     if (!vectorHistory.length) {
       if (typeof vectorMessage === 'function') vectorMessage('No hay más cambios para deshacer.');
       return;
@@ -264,7 +263,6 @@
   }
 
   function handleRedo() {
-    cancelVectorShape();lastParallel=null;
     if (!vectorRedo.length) {
       if (typeof vectorMessage === 'function') vectorMessage('No hay más cambios para rehacer.');
       return;
@@ -316,11 +314,17 @@
     init2DCanvasInteractions();
     userLibraryReady = loadUserLibrary();
 
-    // Iniciar con el canvas vacío mostrando las acciones iniciales (NUEVA CAJA B1 / Nuevo Troquel)
-    updateEmptyCanvasStartUI();
-    render2FDieline();
+    // Iniciar con un archivo nuevo listo para dibujar (archivo-nuevo) y aspecto CAD
+    startNewBlankFile();
 
     requestAnimationFrame(animateLoop);
+  });
+
+  window.addEventListener('beforeunload', (e) => {
+    if (typeof hasUnsavedChanges === 'function' && hasUnsavedChanges()) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
   });
 
   // ============================================================================
@@ -884,7 +888,6 @@
         model = DielineEngine.rerootDielineModel(model, defaultSupportFace.id, { keepDimensionBase: true });
       }
     }
-    cancelVectorShape();lastParallel=null;
     vectorSelection = null; vectorDraft=null; vectorRedo=[];
     vectorHistory = [];
     clearTimeout(livePacdoraTimer);
@@ -2517,7 +2520,6 @@
         }
       }
       if (vectorEditing && !state.artworkEditing && state.toolMode !== 'pan' && e.button === 0) {
-        if(vectorShapePointerDown(e,canvas)){e.preventDefault();return;}
         const rawP = vectorWorldPoint(e, canvas);
         const face = state.dieline?.faces?.[vectorSelection?.face];
         const hole = face?.holes?.[vectorSelection?.index];
@@ -2525,8 +2527,54 @@
           holeDrag = { startX: rawP.x, startY: rawP.y, curX: rawP.x, curY: rawP.y, hole };
           return;
         }
+        if (vectorTool === 'pen') {
+          const tf = get2DTransform(canvas, getCanvasBounds(state.dieline));
+          const ratio = canvas.width / Math.max(1, canvas.getBoundingClientRect().width);
+          const ctrlTol = 12 * ratio / (tf.scale || 1);
+          const snapP = vectorWorldPoint(e, canvas, true);
+          const kind = document.getElementById('vector-kind')?.value === 'fold' ? 'fold' : 'cut';
+          if (!vectorDraft?.penPath) {
+            const ctrlHit = VectorCAD.hitBezierControl(state.dieline, rawP, ctrlTol);
+            if (ctrlHit) {
+              penDrag = { mode: 'editHandle', ...ctrlHit };
+              render2FDieline();
+              return;
+            }
+            const newPath = {
+              id: 'pen-' + Date.now() + '-' + Math.random().toString(36).slice(2),
+              kind,
+              closed: false,
+              nodes: [{ x: snapP.x, y: snapP.y, handleIn: null, handleOut: null }]
+            };
+            vectorDraft = { penPath: newPath };
+            penDrag = { mode: 'newNode', path: newPath, nodeIndex: 0 };
+            vectorPointer = snapP;
+            render2FDieline();
+            return;
+          }
+          const penPath = vectorDraft.penPath;
+          const first = penPath.nodes[0];
+          if (penPath.nodes.length >= 2 && first && Math.hypot(rawP.x - first.x, rawP.y - first.y) <= ctrlTol) {
+            penPath.closed = true;
+            penDrag = { mode: 'closeHandle', path: penPath, nodeIndex: 0 };
+            render2FDieline();
+            return;
+          }
+          penPath.nodes.push({ x: snapP.x, y: snapP.y, handleIn: null, handleOut: null });
+          penDrag = { mode: 'newNode', path: penPath, nodeIndex: penPath.nodes.length - 1 };
+          vectorPointer = snapP;
+          render2FDieline();
+          return;
+        }
         if (vectorTool === 'select') {
-          const tf = get2DTransform(canvas, state.dieline.bounds);
+          const tf = get2DTransform(canvas, getCanvasBounds(state.dieline));
+          const ratio = canvas.width / Math.max(1, canvas.getBoundingClientRect().width);
+          const ctrlHit = VectorCAD.hitBezierControl(state.dieline, rawP, 12 * ratio / (tf.scale || 1));
+          if (ctrlHit) {
+            penDrag = { mode: 'editHandle', ...ctrlHit };
+            render2FDieline();
+            return;
+          }
           const arrowHit = hitTestArrow(state.dieline, rawP, 12 / (tf.scale || 1));
           if (arrowHit) {
             vectorSelection = { type: 'dimension', arrow: arrowHit };
@@ -2580,18 +2628,84 @@
       state.view2D.lastY = e.clientY;
     });
 
+    canvas.addEventListener('pointerleave', () => {
+      if (lastCanvas2DMouse.over) {
+        lastCanvas2DMouse.over = false;
+        render2FDieline();
+      }
+    });
+
     window.addEventListener('pointermove', (e) => {
       if (state.dieline && canvas) {
         const cRect = canvas.getBoundingClientRect();
         const isOver = e.clientX >= cRect.left && e.clientX <= cRect.right && e.clientY >= cRect.top && e.clientY <= cRect.bottom;
         if (isOver) {
+          const ratio = canvas.width / Math.max(1, cRect.width);
           const wp = vectorWorldPoint(e, canvas);
-          lastCanvas2DMouse = { x: wp.x, y: wp.y, over: true };
-        } else {
+          lastCanvas2DMouse = {
+            x: wp.x,
+            y: wp.y,
+            screenX: (e.clientX - cRect.left) * ratio,
+            screenY: (e.clientY - cRect.top) * ratio,
+            over: true
+          };
+        } else if (lastCanvas2DMouse.over) {
           lastCanvas2DMouse.over = false;
+          render2FDieline();
         }
       }
-      if(vectorShapePointerMove(e,canvas))return;
+      if (penDrag && state.dieline) {
+        const cur = vectorWorldPoint(e, canvas);
+        const tf = get2DTransform(canvas, getCanvasBounds(state.dieline));
+        if (penDrag.mode === 'newNode' || penDrag.mode === 'closeHandle') {
+          const node = penDrag.path.nodes[penDrag.nodeIndex];
+          if (node && Math.hypot(cur.x - node.x, cur.y - node.y) > 2 / (tf.scale || 1)) {
+            node.handleOut = { x: cur.x, y: cur.y };
+            node.handleIn = { x: 2 * node.x - cur.x, y: 2 * node.y - cur.y };
+          }
+          vectorPointer = cur;
+          render2FDieline();
+          return;
+        }
+        if (penDrag.mode === 'editHandle') {
+          const path = (state.dieline.bezierPaths || []).find(bp => bp.id === penDrag.pathId);
+          const node = path?.nodes?.[penDrag.nodeIndex];
+          if (path && node) {
+            if (penDrag.part === 'anchor') {
+              const snappedAnchor = vectorWorldPoint(e, canvas, true);
+              const dx = snappedAnchor.x - node.x, dy = snappedAnchor.y - node.y;
+              node.x = snappedAnchor.x; node.y = snappedAnchor.y;
+              if (node.handleIn) { node.handleIn.x += dx; node.handleIn.y += dy; }
+              if (node.handleOut) { node.handleOut.x += dx; node.handleOut.y += dy; }
+              vectorPointer = snappedAnchor;
+            } else if (penDrag.part === 'handleOut') {
+              node.handleOut = { x: cur.x, y: cur.y };
+              if (!e.altKey && node.handleIn) {
+                const vx = cur.x - node.x, vy = cur.y - node.y;
+                const vLen = Math.hypot(vx, vy);
+                const inLen = Math.hypot(node.handleIn.x - node.x, node.handleIn.y - node.y);
+                if (vLen > 1e-4) {
+                  node.handleIn = { x: node.x - (vx / vLen) * inLen, y: node.y - (vy / vLen) * inLen };
+                }
+              }
+            } else if (penDrag.part === 'handleIn') {
+              node.handleIn = { x: cur.x, y: cur.y };
+              if (!e.altKey && node.handleOut) {
+                const vx = cur.x - node.x, vy = cur.y - node.y;
+                const vLen = Math.hypot(vx, vy);
+                const outLen = Math.hypot(node.handleOut.x - node.x, node.handleOut.y - node.y);
+                if (vLen > 1e-4) {
+                  node.handleOut = { x: node.x - (vx / vLen) * outLen, y: node.y - (vy / vLen) * outLen };
+                }
+              }
+            }
+            const res = VectorCAD.upsertBezierPath(state.dieline, path);
+            state.dieline = res.model;
+            render2FDieline();
+          }
+          return;
+        }
+      }
       if (holeDrag) {
         const p = vectorWorldPoint(e, canvas);
         let dx = p.x - holeDrag.startX, dy = p.y - holeDrag.startY;
@@ -2645,12 +2759,21 @@
         const rect=canvas.getBoundingClientRect();
         if(e.clientX>=rect.left&&e.clientX<=rect.right&&e.clientY>=rect.top&&e.clientY<=rect.bottom) {
           vectorPointer=vectorWorldPoint(e,canvas,true);
-          if (vectorDraft?.point && e.shiftKey) {
+          if (vectorDraft?.point && e.shiftKey && (vectorTool === 'line' || vectorTool === 'dimension')) {
             const dx = vectorPointer.x - vectorDraft.point.x, dy = vectorPointer.y - vectorDraft.point.y;
             if (Math.abs(dx) >= Math.abs(dy)) vectorPointer = { ...vectorPointer, y: vectorDraft.point.y };
             else vectorPointer = { ...vectorPointer, x: vectorDraft.point.x };
+          } else if (vectorDraft?.point && e.shiftKey && vectorTool === 'rect') {
+            const dx = vectorPointer.x - vectorDraft.point.x, dy = vectorPointer.y - vectorDraft.point.y;
+            const side = Math.max(Math.abs(dx), Math.abs(dy));
+            vectorPointer = {
+              ...vectorPointer,
+              x: vectorDraft.point.x + (dx >= 0 ? side : -side),
+              y: vectorDraft.point.y + (dy >= 0 ? side : -side)
+            };
           }
-          canvas.style.cursor=vectorTool==='select'?'default':'crosshair';
+          moveShiftHeld = Boolean(e.shiftKey);
+          canvas.style.cursor = 'none';
           render2FDieline();
         }
         return;
@@ -2662,19 +2785,32 @@
       ) {
         const hitFace = hitTest2DCanvas(e);
         const newHoverId = hitFace ? hitFace.id : null;
+        canvas.style.cursor = state.view2D.isDragging ? 'grabbing' : 'none';
         if (newHoverId !== state.hoveredFaceId) {
           state.hoveredFaceId = newHoverId;
-          canvas.style.cursor = newHoverId !== null ? 'pointer' : 'grab';
           updateSelectionHighlight();
-          render2FDieline();
         }
+        render2FDieline();
       }
     });
 
-    window.addEventListener('pointerup', (e) => {
-      if(vectorShapePointerUp(e,canvas))return;
+    window.addEventListener('pointerup', () => {
       state.view2D.isDragging = false;
       artworkDrag = null;
+      if (penDrag) {
+        const drag = penDrag;
+        penDrag = null;
+        if (drag.mode === 'closeHandle' && drag.path) {
+          commitPenPath(drag.path);
+          vectorDraft = null;
+          vectorMessage('Figura cerrada con Pluma. Puedes arrastrar los manejadores visibles para ajustarla.');
+        } else if (drag.mode === 'editHandle' && state.dieline) {
+          const path = (state.dieline.bezierPaths || []).find(bp => bp.id === drag.pathId);
+          if (path) commitPenPath(path);
+        }
+        render2FDieline();
+        return;
+      }
       if (boxSelect) {
         const box = {
           minX: Math.min(boxSelect.startX, boxSelect.curX),
@@ -2707,13 +2843,30 @@
           return;
         }
         if (items.length > 0) {
-          vectorSelection = { type: 'multi', box, items };
-          vectorRefreshControls();
-          vectorMessage(`${items.length} trazos seleccionados. Introduce x y o pulsa Shift + M.`);
-          const xyInput = document.getElementById('vector-box-xy');
-          if (xyInput) {
-            xyInput.focus();
-            xyInput.select();
+          let finalItems = items;
+          let finalBox = box;
+          if (selectSameColor) {
+            const normActive = String(activeStrokeColor || '#009ee3').toLowerCase();
+            const hasActiveInBox = items.some(it => getSegmentEffectiveColor(it.s, it.kind) === normActive);
+            const targetCol = hasActiveInBox ? normActive : getSegmentEffectiveColor(items[0].s, items[0].kind);
+            finalItems = items.filter(it => getSegmentEffectiveColor(it.s, it.kind) === targetCol);
+            const built = buildMultiSelectionFromItems(finalItems);
+            if (built) finalBox = built.box;
+          }
+          if (finalItems.length > 0) {
+            vectorSelection = { type: 'multi', box: finalBox, items: finalItems };
+            vectorRefreshControls();
+            vectorMessage(selectSameColor
+              ? `${finalItems.length} trazos del mismo color seleccionados.`
+              : `${finalItems.length} trazos seleccionados. Introduce x y o pulsa Shift + M.`);
+            const xyInput = document.getElementById('vector-box-xy');
+            if (xyInput) {
+              xyInput.focus();
+              xyInput.select();
+            }
+          } else {
+            vectorSelection = null;
+            vectorRefreshControls();
           }
         } else {
           vectorSelection = null;
@@ -2746,7 +2899,6 @@
         render2FDieline();
       }
     });
-    window.addEventListener('pointercancel',()=>{vectorGesture=null;vectorDraft=null;render2FDieline();});
   }
 
   function reset2DView() {
@@ -2754,6 +2906,11 @@
     state.view2D.panX = 0;
     state.view2D.panY = 0;
     render2FDieline();
+  }
+
+  function getCanvasBounds(model = state.dieline) {
+    if (!model) return { minX: -250, maxX: 250, minY: -200, maxY: 200, width: 500, height: 400 };
+    return model.viewportBounds || model.bounds || { minX: -250, maxX: 250, minY: -200, maxY: 200, width: 500, height: 400 };
   }
 
   function get2DTransform(canvas, bounds) {
@@ -2764,7 +2921,7 @@
     // Measure the actual overlay, including the user's resized 3D panel.
     const right = panelRect && panelRect.width > 0 && panelRect.left > rect.left && panelRect.left < rect.right && panelRect.top < rect.bottom && panelRect.bottom > rect.top
       ? (panelRect.left - rect.left - 16) * pixelScale : canvas.width;
-    const left = vectorEditing ? Math.min(272 * pixelScale, right * 0.45) : 0;
+    const left = (vectorEditing && !state.dieline?.isNewBlankFile) ? Math.min(272 * pixelScale, right * 0.45) : 0;
     const availW = Math.max(1, right - left);
     const availH = Math.max(1, canvas.height);
     const baseScale = 0.75 * Math.min(availW / Math.max(1, bounds.width), availH / Math.max(1, bounds.height));
@@ -2793,7 +2950,7 @@
     const sx = (e.clientX - rect.left) * dpr;
     const sy = (e.clientY - rect.top) * dpr;
 
-    const tf = get2DTransform(canvas, state.dieline.bounds);
+    const tf = get2DTransform(canvas, getCanvasBounds(state.dieline));
     const wx = tf.toWorldX(sx);
     const wy = tf.toWorldY(sy);
 
@@ -2803,6 +2960,29 @@
       }
     }
     return null;
+  }
+
+  function drawAutoCadCrosshair(ctx, mx, my, dpr) {
+    const arm = 26 * dpr;
+    const boxHalf = 3.5 * dpr;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(226, 234, 244, 0.88)';
+    ctx.lineWidth = Math.max(1, 1 * dpr);
+    ctx.beginPath();
+    // Horizontal arms leaving central pickbox clear
+    ctx.moveTo(mx - arm, my);
+    ctx.lineTo(mx - boxHalf, my);
+    ctx.moveTo(mx + boxHalf, my);
+    ctx.lineTo(mx + arm, my);
+    // Vertical arms leaving central pickbox clear
+    ctx.moveTo(mx, my - arm);
+    ctx.lineTo(mx, my - boxHalf);
+    ctx.moveTo(mx, my + boxHalf);
+    ctx.lineTo(mx, my + arm);
+    ctx.stroke();
+    // Central AutoCAD pickbox square
+    ctx.strokeRect(mx - boxHalf, my - boxHalf, boxHalf * 2, boxHalf * 2);
+    ctx.restore();
   }
 
   function render2FDieline() {
@@ -2825,38 +3005,152 @@
     ctx.save();
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    ctx.fillStyle = dark ? '#0d131d' : '#f1f3f6';
+    // Fondo estilo AutoCAD (gris pizarra oscuro #212830)
+    ctx.fillStyle = '#212830';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+    const model = state.dieline || createEmptyNewFileModel();
+    const bounds = getCanvasBounds(model);
+    const tf = get2DTransform(canvas, bounds);
+
+    // Cuadrícula adaptativa estilo AutoCAD (subdivisiones menores y mayores cada 5)
+    if (state.view2D.showGrid !== false) {
+      const worldMinX = Math.min(tf.toWorldX(0), tf.toWorldX(canvas.width));
+      const worldMaxX = Math.max(tf.toWorldX(0), tf.toWorldX(canvas.width));
+      const worldMinY = Math.min(tf.toWorldY(0), tf.toWorldY(canvas.height));
+      const worldMaxY = Math.max(tf.toWorldY(0), tf.toWorldY(canvas.height));
+
+      const targetMinorPx = 22 * dpr;
+      const niceSteps = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];
+      let minorStep = niceSteps[niceSteps.length - 1];
+      for (const s of niceSteps) {
+        if (s * tf.scale >= targetMinorPx) { minorStep = s; break; }
+      }
+      const majorStep = minorStep * 5;
+
+      const startX = Math.floor(worldMinX / minorStep) * minorStep;
+      const endX = Math.ceil(worldMaxX / minorStep) * minorStep;
+      const startY = Math.floor(worldMinY / minorStep) * minorStep;
+      const endY = Math.ceil(worldMaxY / minorStep) * minorStep;
+
+      // Líneas menores
+      ctx.strokeStyle = 'rgba(148, 168, 192, 0.085)';
+      ctx.lineWidth = Math.max(1, 0.8 * dpr);
+      ctx.beginPath();
+      for (let x = startX; x <= endX; x += minorStep) {
+        if (Math.abs(x % majorStep) < 1e-6) continue;
+        const sx = Math.round(tf.toScreenX(x)) + 0.5;
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, canvas.height);
+      }
+      for (let y = startY; y <= endY; y += minorStep) {
+        if (Math.abs(y % majorStep) < 1e-6) continue;
+        const sy = Math.round(tf.toScreenY(y)) + 0.5;
+        ctx.moveTo(0, sy);
+        ctx.lineTo(canvas.width, sy);
+      }
+      ctx.stroke();
+
+      // Líneas mayores (cada 5 celdas)
+      ctx.strokeStyle = 'rgba(148, 168, 192, 0.19)';
+      ctx.lineWidth = Math.max(1, 1 * dpr);
+      ctx.beginPath();
+      const majorStartX = Math.floor(worldMinX / majorStep) * majorStep;
+      const majorStartY = Math.floor(worldMinY / majorStep) * majorStep;
+      for (let x = majorStartX; x <= endX; x += majorStep) {
+        if (Math.abs(x) < 1e-6) continue;
+        const sx = Math.round(tf.toScreenX(x)) + 0.5;
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, canvas.height);
+      }
+      for (let y = majorStartY; y <= endY; y += majorStep) {
+        if (Math.abs(y) < 1e-6) continue;
+        const sy = Math.round(tf.toScreenY(y)) + 0.5;
+        ctx.moveTo(0, sy);
+        ctx.lineTo(canvas.width, sy);
+      }
+      ctx.stroke();
+
+      // Eje Y vertical verde (X = 0) y eje X horizontal rojo tenue (Y = 0) estilo AutoCAD
+      const ox = Math.round(tf.toScreenX(0)) + 0.5;
+      const oy = Math.round(tf.toScreenY(0)) + 0.5;
+      ctx.lineWidth = Math.max(1, 1 * dpr);
+      ctx.strokeStyle = 'rgba(56, 176, 92, 0.52)';
+      ctx.beginPath();
+      ctx.moveTo(ox, 0);
+      ctx.lineTo(ox, canvas.height);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(216, 78, 78, 0.42)';
+      ctx.beginPath();
+      ctx.moveTo(0, oy);
+      ctx.lineTo(canvas.width, oy);
+      ctx.stroke();
+
+      // Icono UCS en el origen (0, 0) como en AutoCAD
+      const axisLen = 28 * dpr;
+      const ucsHalf = 3.5 * dpr;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(210, 222, 236, 0.72)';
+      ctx.fillStyle = 'rgba(210, 222, 236, 0.78)';
+      ctx.lineWidth = Math.max(1, 1 * dpr);
+      ctx.strokeRect(ox - ucsHalf, oy - ucsHalf, ucsHalf * 2, ucsHalf * 2);
+      ctx.beginPath();
+      ctx.moveTo(ox, oy - ucsHalf);
+      ctx.lineTo(ox, oy - axisLen);
+      ctx.moveTo(ox + ucsHalf, oy);
+      ctx.lineTo(ox + axisLen, oy);
+      ctx.stroke();
+      ctx.font = `600 ${Math.round(9.5 * dpr)}px "Inter", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText('Y', ox, oy - axisLen - 3 * dpr);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('X', ox + axisLen + 4 * dpr, oy);
+      ctx.restore();
+    }
+
+    // Líneas guía infinitas (color tenue: horizontal, vertical o con ángulo)
+    if (Array.isArray(model.guides) && model.guides.length > 0) {
+      const diag = Math.hypot(canvas.width, canvas.height) + 200;
+      ctx.save();
+      for (const g of model.guides) {
+        const isSelGuide = vectorSelection?.type === 'guide' && vectorSelection.id === g.id;
+        ctx.strokeStyle = isSelGuide ? 'rgba(56, 189, 248, 0.85)' : 'rgba(148, 197, 255, 0.34)';
+        ctx.lineWidth = (isSelGuide ? 1.8 : 1) * dpr;
+        ctx.setLineDash([8 * dpr, 6 * dpr]);
+        ctx.beginPath();
+        if (g.orientation === 'h') {
+          const sy = tf.toScreenY(g.pos);
+          ctx.moveTo(0, sy);
+          ctx.lineTo(canvas.width, sy);
+        } else if (g.orientation === 'v') {
+          const sx = tf.toScreenX(g.pos);
+          ctx.moveTo(sx, 0);
+          ctx.lineTo(sx, canvas.height);
+        } else {
+          const rad = (Number(g.angleDeg) || 0) * Math.PI / 180;
+          const dx = Math.cos(rad);
+          const dy = -Math.sin(rad);
+          const sx = tf.toScreenX(Number(g.x) || 0);
+          const sy = tf.toScreenY(Number(g.y) || 0);
+          ctx.moveTo(sx - dx * diag, sy - dy * diag);
+          ctx.lineTo(sx + dx * diag, sy + dy * diag);
+        }
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
     if (!state.dieline) {
+      if (lastCanvas2DMouse.over && !state.view2D.isDragging && Number.isFinite(lastCanvas2DMouse.screenX)) {
+        drawAutoCadCrosshair(ctx, lastCanvas2DMouse.screenX, lastCanvas2DMouse.screenY, dpr);
+      }
       ctx.restore();
       return;
     }
-
-    const model = state.dieline;
-    const bounds = model.bounds;
-    const tf = get2DTransform(canvas, bounds);
-
-    const stepMM = 50;
-    ctx.strokeStyle = dark ? 'rgba(148, 163, 184, 0.09)' : 'rgba(80, 98, 120, 0.08)';
-    ctx.lineWidth = 1;
-    const startX = Math.floor((bounds.minX - 100) / stepMM) * stepMM;
-    const endX = Math.ceil((bounds.maxX + 100) / stepMM) * stepMM;
-    const startY = Math.floor((bounds.minY - 100) / stepMM) * stepMM;
-    const endY = Math.ceil((bounds.maxY + 100) / stepMM) * stepMM;
-
-    ctx.beginPath();
-    if (state.view2D.showGrid !== false) for (let x = startX; x <= endX; x += stepMM) {
-      const sx = tf.toScreenX(x);
-      ctx.moveTo(sx, 0);
-      ctx.lineTo(sx, canvas.height);
-    }
-    if (state.view2D.showGrid !== false) for (let y = startY; y <= endY; y += stepMM) {
-      const sy = tf.toScreenY(y);
-      ctx.moveTo(0, sy);
-      ctx.lineTo(canvas.width, sy);
-    }
-    ctx.stroke();
 
     // 0. Dibujar contorno verde de SANGRADO (BLEED #22c55e)
     if (state.showBleed) {
@@ -2875,8 +3169,34 @@
       }
     }
 
-    // 1. Rellenar caras detectadas del troquel
-    if (state.view2D.showFaces) {
+    // 0b. Rellenos de color creados por el usuario con la herramienta Fill (visibles también en archivo-nuevo)
+    if (Array.isArray(model.regionFills) && model.regionFills.length > 0) {
+      ctx.save();
+      for (const fill of model.regionFills) {
+        if (!Array.isArray(fill.polygon) || fill.polygon.length < 3) continue;
+        ctx.beginPath();
+        fill.polygon.forEach((p, idx) => {
+          const sx = tf.toScreenX(p.x), sy = tf.toScreenY(p.y);
+          if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        });
+        ctx.closePath();
+        for (const hole of (fill.holes || [])) {
+          if (!Array.isArray(hole) || hole.length < 3) continue;
+          hole.forEach((p, idx) => {
+            const sx = tf.toScreenX(p.x), sy = tf.toScreenY(p.y);
+            if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+          });
+          ctx.closePath();
+        }
+        ctx.globalAlpha = Number.isFinite(fill.opacity) ? fill.opacity : 0.8;
+        ctx.fillStyle = fill.color || '#38bdf8';
+        ctx.fill('evenodd');
+      }
+      ctx.restore();
+    }
+
+    // 1. Rellenar caras detectadas del troquel (no en modo dibujo libre archivo-nuevo)
+    if (state.view2D.showFaces && !model.isNewBlankFile) {
       const dimBaseFaceId = model.dimensionBaseFaceId ?? model.rootFaceId;
       const supportFaceId = model.rootFaceId;
       for (const face of model.faces) {
@@ -2937,7 +3257,7 @@
     // Individual cut colors are retained for export and library saves.
     ctx.lineWidth = dpr; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
     for (const [index, seg] of model.cutSegments.entries()) {
-      ctx.strokeStyle = vectorEditing && vectorSelection?.type === 'line' && vectorSelection.kind !== 'fold' && vectorSelection.index === index ? '#00567e' : '#009ee3';
+      ctx.strokeStyle = vectorEditing && vectorSelection?.type === 'line' && vectorSelection.kind !== 'fold' && vectorSelection.index === index ? '#00567e' : (seg.strokeColor || '#009ee3');
       ctx.beginPath(); ctx.moveTo(tf.toScreenX(seg.x1), tf.toScreenY(seg.y1)); ctx.lineTo(tf.toScreenX(seg.x2), tf.toScreenY(seg.y2)); ctx.stroke();
     }
     if (vectorEditing && vectorSelection?.type === 'hole') {
@@ -2963,7 +3283,7 @@
       }
 
       ctx.lineWidth = isSelectedHinge ? 2 * dpr : dpr;
-      ctx.strokeStyle = isSelectedHinge ? '#d97706' : (vectorEditing&&vectorSelection?.type==='line'&&vectorSelection.kind==='fold'&&vectorSelection.index===index?'#99002e':'#e5007d');
+      ctx.strokeStyle = isSelectedHinge ? '#d97706' : (vectorEditing&&vectorSelection?.type==='line'&&vectorSelection.kind==='fold'&&vectorSelection.index===index?'#99002e':(seg.strokeColor || '#e5007d'));
       ctx.beginPath();ctx.moveTo(tf.toScreenX(seg.x1),tf.toScreenY(seg.y1));ctx.lineTo(tf.toScreenX(seg.x2),tf.toScreenY(seg.y2));ctx.stroke();
     }
 
@@ -2988,14 +3308,18 @@
     // 5. Dibujar Flechas y Cotas (L, W, H) - Regidas por el switch de 3 estados (Ocultas, Principales, Todas)
     const dimMode = state.dimensionDisplayMode || 'main';
     if (state.showDimensions && state.view2D.showCota && dimMode !== 'none') {
-      if (dimMode === 'all' && (!model.outsideArrowData || !model.outsideArrowData.length)) {
-        model.outsideArrowData = DielineEngine.generateOutsideArrowData(model);
-      }
-      if (!model.sizeArrowData || !model.sizeArrowData.length) {
-        model.sizeArrowData = DielineEngine.generateSizeArrowData(model);
+      if (!model.isNewBlankFile) {
+        if (dimMode === 'all' && (!model.outsideArrowData || !model.outsideArrowData.length)) {
+          model.outsideArrowData = DielineEngine.generateOutsideArrowData(model);
+        }
+        if (!model.sizeArrowData || !model.sizeArrowData.length) {
+          model.sizeArrowData = DielineEngine.generateSizeArrowData(model);
+        }
       }
       let arrowList = [];
-      if (dimMode === 'main') {
+      if (model.isNewBlankFile) {
+        arrowList = (model.sizeArrowData || []).filter(sa => sa.isUserCreated);
+      } else if (dimMode === 'main') {
         arrowList = (model.sizeArrowData || []).filter(sa => ['L', 'W', 'H'].includes(sa.lineName) || sa.isMain || sa.isUserCreated);
       } else if (dimMode === 'all') {
         const seen = new Set();
@@ -3088,8 +3412,8 @@
       }
     }
 
-    // 6. Etiquetas de cada cara
-    if (state.view2D.showLabels && state.showAreaLabels !== false) {
+    // 6. Etiquetas de cada cara (no en modo dibujo libre archivo-nuevo)
+    if (state.view2D.showLabels && state.showAreaLabels !== false && !model.isNewBlankFile) {
       for (const face of model.faces) {
         const sx = tf.toScreenX(face.centroid.x);
         const sy = tf.toScreenY(face.centroid.y);
@@ -3109,7 +3433,7 @@
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         const isSelectedLabel = (Array.isArray(state.selectedFaceIds) && state.selectedFaceIds.some(id => String(id) === String(face.id))) || face.id === state.selectedFaceId;
-        ctx.fillStyle = isSelectedLabel ? (dark ? '#38bdf8' : '#006ca8') : (dark ? '#cbd5e1' : '#39475a');
+        ctx.fillStyle = isSelectedLabel ? '#38bdf8' : '#cbd5e1';
         const shortName = face.label.replace('Superior', 'Sup.').replace('Inferior', 'Inf.');
         ctx.fillText(shortName, 0, -6 * areaScale * dpr);
         ctx.restore();
@@ -3138,6 +3462,15 @@
         ctx.textBaseline = 'middle';
         ctx.fillText(String(stepNum), sx, sy + 0.5 * dpr);
         ctx.restore();
+      }
+    }
+
+    // 7. Puntero estilo AutoCAD sobre el lienzo de dibujo
+    if (lastCanvas2DMouse.over && !state.view2D.isDragging) {
+      const cx = (vectorEditing && vectorPointer?.snapped) ? tf.toScreenX(vectorPointer.x) : lastCanvas2DMouse.screenX;
+      const cy = (vectorEditing && vectorPointer?.snapped) ? tf.toScreenY(vectorPointer.y) : lastCanvas2DMouse.screenY;
+      if (Number.isFinite(cx) && Number.isFinite(cy)) {
+        drawAutoCadCrosshair(ctx, cx, cy, dpr);
       }
     }
 
@@ -4126,28 +4459,163 @@
     render2FDieline();
   }
 
+  function createEmptyNewFileModel() {
+    const initialBounds = { minX: -250, maxX: 250, minY: -200, maxY: 200, width: 500, height: 400 };
+    return {
+      isNewBlankFile: true,
+      cutSegments: [],
+      cutSegmentsMm: [],
+      foldSegments: [],
+      foldSegmentsMm: [],
+      guides: [],
+      bezierPaths: [],
+      regionFills: [],
+      bleedSegments: [],
+      bleedSegmentsMm: [],
+      faces: [],
+      hinges: [],
+      rootFaceId: null,
+      sizeArrowData: [],
+      outsideArrowData: [],
+      bounds: { ...initialBounds },
+      viewportBounds: { ...initialBounds },
+      blankWidthMm: initialBounds.width,
+      blankHeightMm: initialBounds.height,
+      totalCutLengthMm: 0,
+      totalFoldLengthMm: 0,
+      totalAreaMm2: 0,
+      vector3DStale: true
+    };
+  }
+
+  function startNewBlankFile() {
+    state.dieline = createEmptyNewFileModel();
+    state.baseDieline = null;
+    state.parametricDieline = null;
+    state.svgText = '';
+    state.fileName = 'archivo-nuevo';
+    state.activeFefcoEntry = null;
+    setHeaderActiveModel('archivo-nuevo', false);
+    vectorEditing = true;
+    vectorSelection = null;
+    vectorDraft = null;
+    vectorTool = 'select';
+    updateEmptyCanvasStartUI();
+    render2FDieline();
+  }
+
+  function hasUnsavedChanges() {
+    if (!state.dieline) return false;
+    if (state.isModelModified) return true;
+    if (state.dieline.isNewBlankFile) {
+      const segCount = (state.dieline.cutSegments?.length || 0) + (state.dieline.foldSegments?.length || 0) + (state.dieline.guides?.length || 0);
+      return segCount > 0;
+    }
+    return false;
+  }
+
+  function confirmUnsavedChanges(onProceed) {
+    if (!hasUnsavedChanges()) {
+      onProceed();
+      return;
+    }
+    const dlg = document.getElementById('unsaved-changes-dialog');
+    const msgEl = document.getElementById('unsaved-changes-message');
+    const btnCancel = document.getElementById('unsaved-changes-cancel');
+    const btnDiscard = document.getElementById('unsaved-changes-discard');
+    const btnSave = document.getElementById('unsaved-changes-save');
+    const displayName = state.activeModelDisplayName || 'archivo-nuevo';
+    if (!dlg || typeof dlg.showModal !== 'function') {
+      if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        if (window.confirm(`Hay cambios sin guardar en "${displayName}". ¿Quieres descartarlos y continuar?`)) {
+          state.isModelModified = false;
+          updateHeaderActiveModelUI();
+          onProceed();
+        }
+      } else {
+        onProceed();
+      }
+      return;
+    }
+    if (msgEl) {
+      msgEl.textContent = `Has dibujado o modificado "${displayName}". ¿Quieres guardarlo antes de continuar?`;
+    }
+    const cleanup = () => {
+      if (btnCancel) btnCancel.onclick = null;
+      if (btnDiscard) btnDiscard.onclick = null;
+      if (btnSave) btnSave.onclick = null;
+    };
+    if (btnCancel) {
+      btnCancel.onclick = () => {
+        cleanup();
+        dlg.close?.();
+      };
+    }
+    if (btnDiscard) {
+      btnDiscard.onclick = () => {
+        cleanup();
+        state.isModelModified = false;
+        updateHeaderActiveModelUI();
+        dlg.close?.();
+        onProceed();
+      };
+    }
+    if (btnSave) {
+      btnSave.onclick = async () => {
+        cleanup();
+        dlg.close?.();
+        try {
+          if (typeof downloadSelectedDielineFormat === 'function') {
+            await downloadSelectedDielineFormat('svg');
+          }
+          state.isModelModified = false;
+          updateHeaderActiveModelUI();
+        } catch (err) {
+          console.error('Error al guardar:', err);
+        }
+        onProceed();
+      };
+    }
+    dlg.showModal();
+  }
+
   function updateEmptyCanvasStartUI() {
     const startOverlay = document.getElementById('empty-canvas-start');
     if (!startOverlay) return;
     startOverlay.classList.toggle('hidden', Boolean(state.dieline));
   }
 
+  function toggleVicenteFocusMode(forceState = null) {
+    const body = typeof document !== 'undefined' ? document.body : null;
+    const btn = document.getElementById('btn-vicente-mode');
+    if (!body) return false;
+    const next = forceState === null
+      ? !body.classList.contains('vicente-focus-mode')
+      : Boolean(forceState);
+    body.classList.toggle('vicente-focus-mode', next);
+    if (btn) {
+      btn.classList?.toggle?.('active', next);
+      if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-pressed', String(next));
+    }
+    if (typeof onWindowResize === 'function') onWindowResize();
+    render2FDieline();
+    return next;
+  }
+
   function resetAppToInitialState() {
-    cancelVectorShape();lastParallel=null;
+    toggleVicenteFocusMode(false);
     modelRevision++;
     resizeRevision++;
     clearTimeout(livePacdoraTimer);
 
-    // Limpiar estado del troquel y selección
-    state.dieline = null;
+    // Limpiar estado del troquel y selección e iniciar archivo-nuevo listo para dibujar
+    state.dieline = createEmptyNewFileModel();
     state.baseDieline = null;
     state.parametricDieline = null;
     state.svgText = '';
-    state.fileName = '';
+    state.fileName = 'archivo-nuevo';
     state.activeFefcoEntry = null;
-    state.activeModelDisplayName = '';
-    state.isModelModified = false;
-    updateHeaderActiveModelUI();
+    setHeaderActiveModel('archivo-nuevo', false);
     state.canAddToLibrary = false;
     state.selectedFaceId = null;
     state.selectedFaceIds = [];
@@ -4189,12 +4657,17 @@
       state.view2D.isDragging = false;
     }
 
-    // Limpiar editor de vectores e historial
-    vectorEditing = false;
+    // Limpiar editor de vectores e historial (listo para dibujar en archivo-nuevo)
+    vectorEditing = true;
+    vectorTool = 'select';
+    lastUsedVectorTool = null;
     vectorSelection = null;
+    lastSelectedAnchor = null;
     vectorDraft = null;
     vectorHistory = [];
     vectorRedo = [];
+    if (typeof resetVectorToolInputs === 'function') resetVectorToolInputs();
+    if (typeof setVectorTool === 'function') setVectorTool('select');
     const toolModal = document.getElementById('vector-tool-modal');
     if (toolModal) toolModal.hidden = true;
     const vecSel = document.getElementById('vector-selection');
@@ -4530,15 +5003,18 @@
       showThemeToast('Theme Cimpack estará disponible próximamente.');
     });
 
-    // Botones de inicio rápido (debajo de Girar troquel 90°) y Reset de la app
+    // Botones de inicio rápido (debajo de Girar troquel 90°), Vicente y Reset de la app
     document.getElementById('btn-start-new-b1')?.addEventListener('click', () => {
-      startNewB1Box();
+      confirmUnsavedChanges(() => startNewB1Box());
     });
     document.getElementById('btn-start-new-dieline')?.addEventListener('click', () => {
-      openMyModelsModal();
+      confirmUnsavedChanges(() => openMyModelsModal());
+    });
+    document.getElementById('btn-vicente-mode')?.addEventListener('click', () => {
+      toggleVicenteFocusMode();
     });
     document.getElementById('btn-app-reset')?.addEventListener('click', () => {
-      resetAppToInitialState();
+      confirmUnsavedChanges(() => resetAppToInitialState());
     });
 
     // Modal accesible de medidas para Nueva Caja B1
@@ -4625,9 +5101,9 @@
     }
 
     if (openBtn) {
-      openBtn.onclick = async () => {
+      openBtn.onclick = () => {
         closeAllDropdowns();
-        await openDielineFile();
+        confirmUnsavedChanges(() => { openDielineFile(); });
       };
     }
 
@@ -4673,11 +5149,15 @@
     document.getElementById('menu-export-svg')?.addEventListener('click', () => {
       closeAllDropdowns();
       downloadSelectedDielineFormat('svg');
+      state.isModelModified = false;
+      updateHeaderActiveModelUI();
     });
 
     document.getElementById('menu-export-dxf')?.addEventListener('click', () => {
       closeAllDropdowns();
       downloadSelectedDielineFormat('dxf');
+      state.isModelModified = false;
+      updateHeaderActiveModelUI();
     });
 
     document.getElementById('menu-export-glb')?.addEventListener('click', () => {
@@ -5174,102 +5654,206 @@
 
   // Edits are applied to a private model snapshot until explicitly saved.
   let vectorEditing=false, vectorSelection=null;
-  let vectorTool='select', vectorDraft=null, vectorPointer=null, holeDrag=null, boxSelect=null, boxSelectCandidate=null;
-  let lastCanvas2DMouse = { x: 0, y: 0, over: false };
-  let vectorGesture=null, rectangleAnchor=null, lastParallel=null;
-  function vectorToolHint(message){
-    const hint=document.getElementById('vector-tool-hint');
-    if(hint)hint.textContent=message;
+  let vectorTool='select', lastUsedVectorTool=null, vectorDraft=null, vectorPointer=null, holeDrag=null, boxSelect=null, boxSelectCandidate=null, penDrag=null;
+  let guideOrientation = 'h';
+  let mirrorAxisOrientation = 'v';
+  let selectBoxMode = false;
+  let selectSameColor = false;
+  let lastSelectedAnchor = null;
+  let activeStrokeColor = '#009ee3';
+  function getSegmentEffectiveColor(seg, kind) {
+    return String(seg?.strokeColor || (kind === 'fold' ? '#e5007d' : '#009ee3')).toLowerCase();
   }
-  function cancelVectorShape(){
-    vectorGesture=null;rectangleAnchor=null;vectorDraft=null;
-    const dialog=document.getElementById('rectangle-dialog');
-    if(dialog?.open)dialog.close();
-  }
-  function createVectorRectangle(p,q,kind){
-    const model=VectorCAD.rectangle(state.dieline,p,q,kind);
-    vectorDraft=null;vectorSelection=null;
-    commitVectorEdit(model);
-    vectorToolHint(`Rectángulo ${Math.abs(q.x-p.x).toFixed(2)} × ${Math.abs(q.y-p.y).toFixed(2)} mm · Arrastra para dibujar otro · Clic: medidas X/Y · Esc: cancelar`);
-  }
-  function placeParallel(point){
-    const draft=vectorDraft;
-    const offset=VectorCAD.parallelOffset(draft.segment,point);
-    if(Math.abs(offset.distance)<0.05)throw Error('Separa la paralela al menos 0,05 mm.');
-    const s=offset.segment;
-    const model=VectorCAD.addLine(state.dieline,{x:s.x1,y:s.y1},{x:s.x2,y:s.y2},draft.kind);
-    vectorDraft=null;vectorGesture=null;vectorSelection=null;
-    commitVectorEdit(model);
-    lastParallel={segment:s,dx:offset.dx,dy:offset.dy,kind:draft.kind};
-    vectorToolHint(`Paralela a ${Math.abs(offset.distance).toFixed(2)} mm · Ctrl + Shift + S: repetir la misma distancia y lado · Esc: cancelar`);
-  }
-  function repeatParallel(){
-    if(!lastParallel||!state.dieline)return;
-    const {segment:s,dx,dy,kind}=lastParallel;
-    const source=kind==='fold'?state.dieline.foldSegments:state.dieline.cutSegments;
-    const close=(a,b)=>Math.abs(a-b)<0.001;
-    if(!source.some(t=>close(t.x1,s.x1)&&close(t.y1,s.y1)&&close(t.x2,s.x2)&&close(t.y2,s.y2) || close(t.x2,s.x1)&&close(t.y2,s.y1)&&close(t.x1,s.x2)&&close(t.y1,s.y2))){
-      lastParallel=null;vectorToolHint('Selecciona una línea y coloca una nueva paralela antes de repetir.');return;
+  function getSelectionGlowColor(entries) {
+    const colors = new Set();
+    for (const item of entries) {
+      if (!item || !item.s) continue;
+      colors.add(getSegmentEffectiveColor(item.s, item.kind));
     }
-    const next={x1:s.x1+dx,y1:s.y1+dy,x2:s.x2+dx,y2:s.y2+dy};
-    const model=VectorCAD.addLine(state.dieline,{x:next.x1,y:next.y1},{x:next.x2,y:next.y2},kind);
-    vectorDraft=null;vectorGesture=null;vectorSelection=null;
-    commitVectorEdit(model);
-    lastParallel={segment:next,dx,dy,kind};
-    vectorToolHint(`Paralela repetida a ${Math.hypot(dx,dy).toFixed(2)} mm · Ctrl + Shift + S: repetir · Esc: cancelar`);
+    if (colors.size === 1) return [...colors][0];
+    if (colors.size > 1) return '#ffffff';
+    return '#00e5ff';
   }
-  function vectorShapePointerDown(e,canvas){
-    if(!state.dieline||!['rectangle','parallel'].includes(vectorTool))return false;
-    if(e.pointerType==='touch'&&!e.isPrimary)return true;
-    if(document.getElementById('rectangle-dialog')?.open)return true;
-    const raw=vectorWorldPoint(e,canvas);
-    if(vectorTool==='rectangle'){
-      const point=vectorWorldPoint(e,canvas,true);
-      vectorDraft={point,kind:document.getElementById('vector-kind').value==='fold'?'fold':'cut'};
-      vectorPointer=point;
-    }else if(vectorDraft?.segment){
-      try{placeParallel(raw);}catch(error){vectorToolHint(error.message);}
-      return true;
-    }else{
-      const rect=canvas.getBoundingClientRect(),tf=get2DTransform(canvas,state.dieline.bounds);
-      const hit=VectorCAD.hit(state.dieline,raw,10*canvas.width/rect.width/tf.scale);
-      if(!hit){vectorToolHint('Pulsa una línea de corte o hendido para crear su paralela.');return true;}
-      vectorDraft={segment:{...VectorCAD.get(state.dieline,hit)},kind:hit.kind};
-      vectorSelection=null;vectorPointer=raw;
+  function buildMultiSelectionFromItems(items) {
+    if (!Array.isArray(items) || !items.length) return null;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const it of items) {
+      const s = it.s;
+      if (!s) continue;
+      minX = Math.min(minX, s.x1, s.x2); maxX = Math.max(maxX, s.x1, s.x2);
+      minY = Math.min(minY, s.y1, s.y2); maxY = Math.max(maxY, s.y1, s.y2);
     }
-    vectorGesture={pointerId:e.pointerId,clientX:e.clientX,clientY:e.clientY,moved:false};
-    canvas.setPointerCapture?.(e.pointerId);
-    render2FDieline();return true;
+    return { type: 'multi', box: { minX, maxX, minY, maxY }, items };
   }
-  function vectorShapePointerMove(e,canvas){
-    if(!vectorEditing||!vectorDraft||!['rectangle','parallel'].includes(vectorTool))return false;
-    if(vectorGesture&&e.pointerId!==vectorGesture.pointerId)return true;
-    if(vectorGesture&&Math.hypot(e.clientX-vectorGesture.clientX,e.clientY-vectorGesture.clientY)>=4)vectorGesture.moved=true;
-    vectorPointer=vectorWorldPoint(e,canvas,vectorTool==='rectangle');
-    if(vectorTool==='rectangle')vectorToolHint(`X: ${Math.abs(vectorPointer.x-vectorDraft.point.x).toFixed(2)} mm · Y: ${Math.abs(vectorPointer.y-vectorDraft.point.y).toFixed(2)} mm · Suelta para crear · Esc: cancelar`);
-    else{
-      const offset=VectorCAD.parallelOffset(vectorDraft.segment,vectorPointer);
-      vectorToolHint(`Distancia: ${Math.abs(offset.distance).toFixed(2)} mm · Clic o soltar: colocar · Ctrl + Shift + S: repetir · Esc: cancelar`);
+  function findSegmentsByColor(model, targetColor) {
+    const col = String(targetColor || '#009ee3').toLowerCase();
+    const out = [];
+    for (const kind of ['cut', 'fold']) {
+      const segs = kind === 'fold' ? (model?.foldSegments || []) : (model?.cutSegments || []);
+      segs.forEach((s, index) => {
+        if (getSegmentEffectiveColor(s, kind) === col) out.push({ s, kind, index });
+      });
     }
-    render2FDieline();return true;
+    return out;
   }
-  function vectorShapePointerUp(e,canvas){
-    if(!vectorGesture||e.pointerId!==vectorGesture.pointerId)return false;
-    vectorShapePointerMove(e,canvas);
-    const gesture=vectorGesture;vectorGesture=null;
-    try{
-      if(vectorTool==='rectangle'){
-        const draft=vectorDraft;
-        if(gesture.moved){createVectorRectangle(draft.point,vectorPointer,draft.kind);}
-        else{
-          rectangleAnchor={...draft.point,kind:draft.kind};vectorDraft=null;
-          const dialog=document.getElementById('rectangle-dialog');
-          document.getElementById('rectangle-error').textContent='';
-          dialog.showModal();document.getElementById('rectangle-x').focus();document.getElementById('rectangle-x').select();
-        }
-      }else if(vectorTool==='parallel'&&gesture.moved){placeParallel(vectorPointer);}
-    }catch(error){vectorDraft=null;vectorToolHint(error.message);}
-    render2FDieline();return true;
+  let parallelLockedDist = null;
+  let lastParallelDist = null;
+  let moveCopyRepeatDist = null;
+  let lastMoveDist = null;
+  let moveShiftHeld = false;
+  let lastCanvas2DMouse = { x: 0, y: 0, screenX: NaN, screenY: NaN, over: false };
+  function commitPenPath(path) {
+    if (!state.dieline || !path || !Array.isArray(path.nodes) || path.nodes.length < 2) return;
+    const res = VectorCAD.upsertBezierPath(state.dieline, path);
+    commitVectorEdit(res.model);
+  }
+  function findClosedRegionAtPoint(model, pt) {
+    if (!model || !pt) return null;
+    // 1. Buscar en caras cerradas detectadas (preferir la de menor área si hay anidadas)
+    const candidates = [];
+    for (const face of (model.faces || [])) {
+      if (!Array.isArray(face.polygon) || face.polygon.length < 3) continue;
+      if (DielineEngine.pointInPolygon(pt, face.polygon) && !(face.holes || []).some(h => DielineEngine.pointInPolygon(pt, h))) {
+        candidates.push({
+          id: 'face-' + face.id,
+          polygon: face.polygon,
+          holes: face.holes || [],
+          area: Number(face.areaMm2 || face.area || 0) || Math.abs((face.bounds?.width || 1) * (face.bounds?.height || 1))
+        });
+      }
+    }
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => a.area - b.area);
+      return candidates[0];
+    }
+    // 2. Fallback: trazos Bézier cerrados directamente
+    for (const bp of (model.bezierPaths || [])) {
+      if (!bp.closed) continue;
+      const poly = VectorCAD.sampleBezierPathPoints(bp, 24);
+      if (poly.length >= 3 && DielineEngine.pointInPolygon(pt, poly)) {
+        return { id: 'bp-' + bp.id, polygon: poly, holes: [], area: 1 };
+      }
+    }
+    return null;
+  }
+  function parseOptionalPositive(id) {
+    const raw = String(document.getElementById(id)?.value ?? '').trim().replace(',', '.');
+    if (!raw) return null;
+    const val = Number(raw);
+    return Number.isFinite(val) && val > 0 ? val : null;
+  }
+  function parseOptionalFinite(id) {
+    const raw = String(document.getElementById(id)?.value ?? '').trim().replace(',', '.');
+    if (!raw) return null;
+    const val = Number(raw);
+    return Number.isFinite(val) ? val : null;
+  }
+  function computeLineEndPoint(start, cursor, fixedLen, fixedAngleDeg) {
+    if (fixedAngleDeg !== null && fixedAngleDeg !== undefined && Number.isFinite(fixedAngleDeg)) {
+      const rad = fixedAngleDeg * Math.PI / 180;
+      const ux = Math.cos(rad);
+      const uy = -Math.sin(rad);
+      if (fixedLen > 0) {
+        return { x: start.x + ux * fixedLen, y: start.y + uy * fixedLen };
+      }
+      const proj = (cursor.x - start.x) * ux + (cursor.y - start.y) * uy;
+      return { x: start.x + ux * proj, y: start.y + uy * proj };
+    }
+    if (fixedLen > 0) {
+      const ang = Math.atan2(cursor.y - start.y, cursor.x - start.x);
+      return { x: start.x + Math.cos(ang) * fixedLen, y: start.y + Math.sin(ang) * fixedLen };
+    }
+    return cursor;
+  }
+  function updateMoveLockedUI() {
+    const badge = document.getElementById('vector-move-locked-badge');
+    const copyChk = document.getElementById('vector-move-copy-repeat');
+    const isLocked = moveCopyRepeatDist !== null && moveCopyRepeatDist > 0;
+    if (copyChk) copyChk.checked = isLocked;
+    if (!badge) return;
+    if (isLocked) {
+      badge.textContent = `📋 Copiar ${moveCopyRepeatDist} mm`;
+      badge.classList?.remove?.('hidden');
+    } else {
+      badge.textContent = '';
+      badge.classList?.add?.('hidden');
+    }
+  }
+  function updateParallelLockedUI() {
+    const badge = document.getElementById('vector-parallel-locked-badge');
+    const repeatChk = document.getElementById('vector-parallel-repeat');
+    const isLocked = parallelLockedDist !== null && parallelLockedDist > 0;
+    if (repeatChk) repeatChk.checked = isLocked;
+    if (!badge) return;
+    if (isLocked) {
+      badge.textContent = `🔒 ${parallelLockedDist} mm`;
+      badge.classList?.remove?.('hidden');
+    } else {
+      badge.textContent = '';
+      badge.classList?.add?.('hidden');
+    }
+  }
+  function resetVectorToolInputs() {
+    const clearIds = [
+      'vector-line-len',
+      'vector-line-angle',
+      'vector-rect-width',
+      'vector-rect-height',
+      'vector-circle-radius',
+      'vector-circle-diam',
+      'vector-handle-width',
+      'vector-handle-height',
+      'vector-handle-radius',
+      'vector-guide-angle',
+      'vector-parallel-dist',
+      'vector-move-dist',
+      'vector-scale-origin'
+    ];
+    for (const id of clearIds) {
+      const el = document.getElementById(id);
+      if (el) el.value = '';
+    }
+    const defaults = [
+      ['vector-hole-dx', '0'],
+      ['vector-hole-dy', '0'],
+      ['vector-box-xy', '-20 0'],
+      ['vector-scale-factor', '1'],
+      ['vector-value', '5'],
+      ['vector-corner-value', '5'],
+      ['vector-mirror-count', '1'],
+      ['vector-kind', 'cut']
+    ];
+    for (const [id, val] of defaults) {
+      const el = document.getElementById(id);
+      if (el) el.value = val;
+    }
+    const mirrorCopyChk = document.getElementById('vector-mirror-copy');
+    if (mirrorCopyChk) mirrorCopyChk.checked = true;
+    const boxCopy = document.getElementById('vector-box-is-copy');
+    if (boxCopy) boxCopy.checked = false;
+    guideOrientation = 'h';
+    mirrorAxisOrientation = 'v';
+    selectBoxMode = false;
+    selectSameColor = false;
+    const sameColChk = document.getElementById('vector-select-same-color');
+    if (sameColChk) sameColChk.checked = false;
+    document.getElementById('vector-btn-mirror-v')?.classList?.add?.('active');
+    document.getElementById('vector-btn-mirror-h')?.classList?.remove?.('active');
+    activeStrokeColor = '#009ee3';
+    if (typeof document.querySelectorAll === 'function') {
+      document.querySelectorAll('.canvas-color-dot').forEach(dot => {
+        dot.classList.toggle('active', String(dot.dataset?.paletteColor || '').toLowerCase() === '#009ee3');
+      });
+    }
+    parallelLockedDist = null;
+    lastParallelDist = null;
+    moveCopyRepeatDist = null;
+    lastMoveDist = null;
+    moveShiftHeld = false;
+    updateParallelLockedUI();
+    updateMoveLockedUI();
+    document.getElementById('vector-btn-guide-h')?.classList?.add?.('active');
+    document.getElementById('vector-btn-guide-v')?.classList?.remove?.('active');
   }
   function vectorInside(p, poly) {
     let inside=false;
@@ -5332,7 +5916,7 @@
     const line=vectorLine();
     document.getElementById('vector-color-controls').hidden=!line;
     document.getElementById('vector-hole-controls').hidden=!hole;
-    document.getElementById('vector-selection').textContent=hole?'Agujero seleccionado':line?(sel.kind==='fold'?'Hendido seleccionado':'Corte seleccionado'):'Sin selección';
+    document.getElementById('vector-selection').textContent=hole?'Agujero seleccionado':(sel?.type==='guide'?'Guía seleccionada':line?(sel.kind==='fold'?'Hendido seleccionado':'Corte seleccionado'):'Sin selección');
     if(hole) {const b=vectorBounds(hole);document.getElementById('vector-hole-width').value=(b.maxX-b.minX).toFixed(2);document.getElementById('vector-hole-height').value=(b.maxY-b.minY).toFixed(2);}
     if(line&&vectorTool==='select')document.getElementById('vector-kind').value=sel.kind||'cut';
     document.getElementById('vector-undo').disabled=!vectorHistory.length;
@@ -5340,8 +5924,20 @@
 
     const modal = document.getElementById('vector-tool-modal');
     const lineFields = document.getElementById('vector-modal-line-fields');
+    const penFields = document.getElementById('vector-modal-pen-fields');
+    const fillFields = document.getElementById('vector-modal-fill-fields');
+    const strokeFields = document.getElementById('vector-modal-stroke-fields');
+    const selectFields = document.getElementById('vector-modal-select-fields');
+    const mirrorFields = document.getElementById('vector-modal-mirror-fields');
+    const groupFields = document.getElementById('vector-modal-group-fields');
+    const rectFields = document.getElementById('vector-modal-rect-fields');
     const circleFields = document.getElementById('vector-modal-circle-fields');
     const handleFields = document.getElementById('vector-modal-handle-fields');
+    const guideFields = document.getElementById('vector-modal-guide-fields');
+    const parallelFields = document.getElementById('vector-modal-parallel-fields');
+    const moveFields = document.getElementById('vector-modal-move-fields');
+    const cornerFields = document.getElementById('vector-modal-corner-fields');
+    const genericFields = document.getElementById('vector-modal-generic-fields');
     const holeFields = document.getElementById('vector-modal-hole-fields');
     const boxFields = document.getElementById('vector-modal-box-fields');
     const dimFields = document.getElementById('vector-modal-dim-fields');
@@ -5349,29 +5945,118 @@
     const modalTitle = document.getElementById('vector-modal-title');
 
     if (modal && lineFields && circleFields && handleFields && holeFields) {
-      if (scaleFields) scaleFields.hidden = true;
+      const hideAllModalFields = () => {
+        lineFields.hidden = true;
+        if (penFields) penFields.hidden = true;
+        if (fillFields) fillFields.hidden = true;
+        if (strokeFields) strokeFields.hidden = true;
+        if (selectFields) selectFields.hidden = true;
+        if (mirrorFields) mirrorFields.hidden = true;
+        if (groupFields) groupFields.hidden = true;
+        if (rectFields) rectFields.hidden = true;
+        circleFields.hidden = true;
+        handleFields.hidden = true;
+        if (guideFields) guideFields.hidden = true;
+        if (parallelFields) parallelFields.hidden = true;
+        if (moveFields) moveFields.hidden = true;
+        if (cornerFields) cornerFields.hidden = true;
+        if (genericFields) genericFields.hidden = true;
+        holeFields.hidden = true;
+        if (boxFields) boxFields.hidden = true;
+        if (dimFields) dimFields.hidden = true;
+        if (scaleFields) scaleFields.hidden = true;
+      };
+      hideAllModalFields();
       if (vectorTool === 'line') {
         modal.hidden = false;
-        modalTitle.textContent = 'Línea · Medidas';
-        lineFields.hidden = false; circleFields.hidden = true; handleFields.hidden = true; holeFields.hidden = true; if (boxFields) boxFields.hidden = true; if (dimFields) dimFields.hidden = true;
+        modalTitle.textContent = 'Línea';
+        lineFields.hidden = false;
+      } else if (vectorTool === 'pen') {
+        modal.hidden = false;
+        modalTitle.textContent = 'Pluma Bézier';
+        if (penFields) penFields.hidden = false;
+      } else if (vectorTool === 'fill') {
+        modal.hidden = false;
+        modalTitle.textContent = 'Fill · Relleno';
+        if (fillFields) fillFields.hidden = false;
+      } else if (vectorTool === 'stroke') {
+        modal.hidden = false;
+        modalTitle.textContent = 'Trazo · Color';
+        if (strokeFields) strokeFields.hidden = false;
+      } else if (vectorTool === 'mirror') {
+        modal.hidden = false;
+        modalTitle.textContent = 'Espejo / Array';
+        if (mirrorFields) mirrorFields.hidden = false;
+      } else if (vectorTool === 'group') {
+        modal.hidden = false;
+        modalTitle.textContent = 'Grupo (Ctrl+G)';
+        if (groupFields) groupFields.hidden = false;
+      } else if (vectorTool === 'rect') {
+        modal.hidden = false;
+        modalTitle.textContent = 'Rectángulo';
+        if (rectFields) rectFields.hidden = false;
       } else if (vectorTool === 'circle') {
         modal.hidden = false;
-        modalTitle.textContent = 'Círculo · Medidas';
-        lineFields.hidden = true; circleFields.hidden = false; handleFields.hidden = true; holeFields.hidden = true; if (boxFields) boxFields.hidden = true; if (dimFields) dimFields.hidden = true;
+        modalTitle.textContent = 'Círculo';
+        circleFields.hidden = false;
       } else if (vectorTool === 'handle') {
         modal.hidden = false;
-        modalTitle.textContent = 'Asa · Medidas';
-        lineFields.hidden = true; circleFields.hidden = true; handleFields.hidden = false; holeFields.hidden = true; if (boxFields) boxFields.hidden = true; if (dimFields) dimFields.hidden = true;
+        modalTitle.textContent = 'Asa';
+        handleFields.hidden = false;
+      } else if (vectorTool === 'guide') {
+        modal.hidden = false;
+        modalTitle.textContent = 'Guía infinita';
+        if (guideFields) guideFields.hidden = false;
+      } else if (vectorTool === 'move') {
+        modal.hidden = false;
+        modalTitle.textContent = 'Mover (G)';
+        if (moveFields) moveFields.hidden = false;
+        updateMoveLockedUI();
+      } else if (vectorTool === 'parallel') {
+        modal.hidden = false;
+        modalTitle.textContent = 'Paralelo';
+        if (parallelFields) parallelFields.hidden = false;
+        updateParallelLockedUI();
+      } else if (vectorTool === 'chamfer' || vectorTool === 'fillet') {
+        modal.hidden = false;
+        modalTitle.textContent = vectorTool === 'chamfer' ? 'Chaflán' : 'Radio';
+        if (cornerFields) {
+          cornerFields.hidden = false;
+          const lbl = document.getElementById('vector-corner-value-label');
+          if (lbl && lbl.firstChild) lbl.firstChild.textContent = vectorTool === 'chamfer' ? 'Distancia (mm) ' : 'Radio (mm) ';
+          const cv = document.getElementById('vector-corner-value');
+          const vv = document.getElementById('vector-value');
+          if (cv && vv && document.activeElement !== cv) cv.value = vv.value;
+        }
+      } else if (['smart-trim', 'extend', 'trim', 'erase', 'erase-partial'].includes(vectorTool)) {
+        modal.hidden = false;
+        const titles = {
+          'smart-trim': 'Trim (T)',
+          extend: 'Extender (F)',
+          trim: 'Contraer',
+          erase: 'Borrar (B)',
+          'erase-partial': 'Borrado parcial'
+        };
+        const hints = {
+          'smart-trim': 'Atajo T o clic: borra el vector más cercano o solo el tramo entre cruces más próximo al cursor. Esc/Espacio: soltar.',
+          extend: 'Atajo F o clic: prolonga el extremo más cercano de la línea hasta colisionar sin reducir nada.',
+          trim: 'Pulsa cerca del extremo de una línea para contraerlo hasta la primera intersección.',
+          erase: 'Atajo B: haz clic sobre una línea/guía o arrastra un rectángulo para borrar todas las líneas cruzadas.',
+          'erase-partial': 'Arrastra un rectángulo para borrar solo el tramo de líneas que quede dentro.'
+        };
+        modalTitle.textContent = titles[vectorTool];
+        if (genericFields) {
+          genericFields.hidden = false;
+          const gh = document.getElementById('vector-generic-hint');
+          if (gh) gh.textContent = hints[vectorTool];
+        }
       } else if (vectorTool === 'scale') {
         modal.hidden = false;
-        modalTitle.textContent = 'Escalar diseño / selección';
-        lineFields.hidden = true; circleFields.hidden = true; handleFields.hidden = true; holeFields.hidden = true; if (boxFields) boxFields.hidden = true; if (dimFields) dimFields.hidden = true;
+        modalTitle.textContent = 'Escalar';
         if (scaleFields) scaleFields.hidden = false;
       } else if (vectorTool === 'dimension' || (sel?.type === 'dimension' && sel?.arrow)) {
         modal.hidden = false;
-        modalTitle.textContent = 'Acotar ortogonal (X / Y)';
-        lineFields.hidden = true; circleFields.hidden = true; handleFields.hidden = true; holeFields.hidden = true;
-        if (boxFields) boxFields.hidden = true;
+        modalTitle.textContent = 'Acotar (X / Y)';
         if (dimFields) {
           dimFields.hidden = false;
           if (sel?.type === 'dimension' && sel?.arrow) {
@@ -5392,8 +6077,8 @@
         }
       } else if (vectorTool === 'select' && sel?.type === 'hole' && hole) {
         modal.hidden = false;
-        modalTitle.textContent = 'Asa / Agujero seleccionado';
-        lineFields.hidden = true; circleFields.hidden = true; handleFields.hidden = true; holeFields.hidden = false; if (boxFields) boxFields.hidden = true; if (dimFields) dimFields.hidden = true;
+        modalTitle.textContent = 'Asa / Agujero';
+        holeFields.hidden = false;
         const b = vectorBounds(hole);
         document.getElementById('vector-modal-hole-w').value = (b.maxX - b.minX).toFixed(1);
         document.getElementById('vector-modal-hole-h').value = (b.maxY - b.minY).toFixed(1);
@@ -5401,10 +6086,22 @@
         document.getElementById('vector-hole-dy').value = 0;
       } else if (vectorTool === 'select' && sel?.type === 'multi' && sel?.items?.length) {
         modal.hidden = false;
-        modalTitle.textContent = 'Mover / Copiar trazos (Shift + M)';
-        lineFields.hidden = true; circleFields.hidden = true; handleFields.hidden = true; holeFields.hidden = true; if (boxFields) boxFields.hidden = false; if (dimFields) dimFields.hidden = true;
+        modalTitle.textContent = 'Mover / Copiar (Shift + M)';
+        if (boxFields) boxFields.hidden = false;
         const badge = document.getElementById('vector-box-count-badge');
         if (badge) badge.textContent = `${sel.items.length} trazos seleccionados`;
+      } else if (vectorTool === 'select' && (selectBoxMode || sel?.type === 'line' || sel?.type === 'guide')) {
+        modal.hidden = false;
+        modalTitle.textContent = selectBoxMode ? 'Seleccionar · Rectángulo (S)' : 'Seleccionar';
+        if (selectFields) {
+          selectFields.hidden = false;
+          const chk = document.getElementById('vector-select-same-color');
+          if (chk) chk.checked = Boolean(selectSameColor);
+        } else if (genericFields) {
+          genericFields.hidden = false;
+          const gh = document.getElementById('vector-generic-hint');
+          if (gh) gh.textContent = 'Clic: trazo más cercano · Shift+clic: añadir trazos · S: rectángulo (2ª S: mismo color) · R: magenta · Supr: borrar.';
+        }
       } else {
         modal.hidden = true;
       }
@@ -5412,14 +6109,14 @@
     render2FDieline();
   }
   function vectorWorldPoint(e,canvas,snapping=false) {
-    const rect=canvas.getBoundingClientRect(),ratio=canvas.width/rect.width,tf=get2DTransform(canvas,state.dieline.bounds);
+    const rect=canvas.getBoundingClientRect(),ratio=canvas.width/rect.width,tf=get2DTransform(canvas,getCanvasBounds(state.dieline));
     const p={x:tf.toWorldX((e.clientX-rect.left)*ratio),y:tf.toWorldY((e.clientY-rect.top)*ratio)};
-    return snapping?VectorCAD.snap(state.dieline,p,8*ratio/tf.scale):p;
+    return snapping?VectorCAD.snap(state.dieline,p,12*ratio/tf.scale):p;
   }
   function zoom2D(factor,event) {
     if(!state.dieline)return;
     const canvas=document.getElementById('canvas-2d'),rect=canvas.getBoundingClientRect(),ratio=canvas.width/rect.width;
-    const before=get2DTransform(canvas,state.dieline.bounds),line=vectorLine();
+    const before=get2DTransform(canvas,getCanvasBounds(state.dieline)),line=vectorLine();
     let focus,selected=false;
     if(line){focus={x:(line.x1+line.x2)/2,y:(line.y1+line.y2)/2};selected=true;}
     else if(vectorSelection?.type==='hole') {const hole=state.dieline.faces[vectorSelection.face]?.holes?.[vectorSelection.index];if(hole){const b=vectorBounds(hole);focus={x:(b.minX+b.maxX)/2,y:(b.minY+b.maxY)/2};selected=true;}}
@@ -5427,24 +6124,32 @@
     if(!focus)focus=event?vectorWorldPoint(event,canvas):{x:before.toWorldX(before.centerX),y:before.toWorldY(before.centerY)};
     const screen={x:selected?before.centerX:before.toScreenX(focus.x),y:selected?before.centerY:before.toScreenY(focus.y)};
     state.view2D.zoom=Math.max(0.15,Math.min(24,state.view2D.zoom*factor));
-    const after=get2DTransform(canvas,state.dieline.bounds);
+    const after=get2DTransform(canvas,getCanvasBounds(state.dieline));
     state.view2D.panX+=(screen.x-after.toScreenX(focus.x))/ratio;
     state.view2D.panY+=(screen.y-after.toScreenY(focus.y))/ratio;
     render2FDieline();
   }
   function setVectorTool(tool) {
-    cancelVectorShape();
+    if (tool && tool !== 'select') lastUsedVectorTool = tool;
     vectorTool=tool;vectorDraft=null;vectorPointer=null;state.toolMode='select';
     state.artworkEditing=false;artworkDrag=null;
     const help={
-      select:'Selecciona trazos arrastrando un rectángulo o pulsa sobre una línea o cota. Mayús: ortogonal. Supr: borrar.',
+      select:'Selecciona trazos arrastrando un rectángulo o pulsa sobre una línea, guía o cota. Mayús: ortogonal. Supr: borrar.',
+      move:'Mover (G): pulsa G sobre el canvas o haz clic para agarrar el vector más cercano. Clic para depositar libre, o escribe una cifra + Enter para mover ortogonalmente.',
       dimension:'Acotar: pulsa el inicio y el final de la cota. Solo en línea recta ortogonal (X o Y) con imanes a vectores rectos.',
-      line:'Pulsa el inicio y después el final de la línea. Mayús: ortogonal. Se imanta al troquel.',
-      rectangle:'Arrastra para dibujar el rectángulo · Clic sin arrastrar: medidas X/Y en mm · Esc: cancelar.',
-      parallel:'Selecciona una línea y mueve el ratón · Clic o soltar: colocar · Ctrl + Shift + S: repetir distancia y lado · Esc: cancelar.',
-      circle:'Pulsa para colocar el círculo con el radio exacto. Se imanta al troquel.',
-      handle:'Pulsa para colocar el asa centrada en el cursor con medidas exactas.',
-      extend:'Pulsa cerca del extremo que quieres extender hasta el siguiente trazo.',
+      line:'Pulsa el inicio y después el final de la línea (o indica longitud fija). Mayús: ortogonal.',
+      pen:'Pluma Bézier: clic para vértice, clic y arrastrar para sacar manejadores de curva. Arrastra cualquier manejador visible para ajustarlo.',
+      fill:'Haz clic dentro de cualquier figura cerrada para rellenarla de color. Alt+clic quita el relleno.',
+      stroke:'Haz clic sobre cualquier trazo o grupo para cambiarle el color. Alt+clic restaura su color original.',
+      mirror:'Espejo / Array: haz clic en la línea o guía que servirá de eje de simetría.',
+      group:'Grupo: selecciona varios trazos y pulsa Ctrl+G para agrupar o Ctrl+Shift+G para desagrupar.',
+      rect:'Pulsa dos esquinas para dibujar un rectángulo a mano, o indica ancho y alto exactos. Mayús: cuadrado.',
+      circle:'Pulsa el centro y el borde para dibujar un círculo a mano, o indica un radio/diámetro exacto.',
+      handle:'Pulsa dos esquinas para dibujar un asa a mano, o indica ancho y alto exactos.',
+      guide:'Haz clic en el lienzo para colocar una línea guía infinita horizontal, vertical o con ángulo.',
+      parallel:'Haz clic cerca de cualquier línea, curva o guía, indica la distancia y pulsa Enter. Ctrl+Shift+S fija la distancia.',
+      'smart-trim':'Trim (T): borra el vector más cercano o solo el tramo entre cruces más próximo al cursor.',
+      extend:'Pulsa cerca del extremo que quieres extender hasta el siguiente trazo (Atajo: F).',
       trim:'Pulsa cerca del extremo que quieres contraer hasta la primera intersección interior.',
       chamfer:'Introduce la distancia y pulsa las dos líneas que forman la esquina.',
       fillet:'Introduce el radio y pulsa las dos líneas que forman la esquina.',
@@ -5457,25 +6162,140 @@
       if (btn) btn.classList.toggle('active', tool===key);
     }
     document.getElementById('vector-help').textContent=help[tool]+' Mayús: ortogonal / desplazar · Esc: cancelar.';
-    vectorToolHint(help[tool]);
     document.getElementById('vector-value-label').hidden=!['chamfer','fillet'].includes(tool);
     if (tool === 'dimension') {
       selectDimType(state.activeDimType || 'L');
     }
     vectorRefreshControls();
   }
+  function computeMoveDelta(origin, cursor, fixedDist, forceOrtho = false) {
+    const rawDx = (cursor?.x ?? origin.x) - origin.x;
+    const rawDy = (cursor?.y ?? origin.y) - origin.y;
+    if (fixedDist !== null && fixedDist !== undefined && Number.isFinite(fixedDist) && fixedDist > 0) {
+      if (Math.abs(rawDx) >= Math.abs(rawDy)) {
+        return { dx: (rawDx >= 0 ? 1 : -1) * fixedDist, dy: 0, orthoAxis: 'x' };
+      }
+      return { dx: 0, dy: (rawDy >= 0 ? 1 : -1) * fixedDist, orthoAxis: 'y' };
+    }
+    if (forceOrtho) {
+      if (Math.abs(rawDx) >= Math.abs(rawDy)) {
+        return { dx: rawDx, dy: 0, orthoAxis: 'x' };
+      }
+      return { dx: 0, dy: rawDy, orthoAxis: 'y' };
+    }
+    return { dx: rawDx, dy: rawDy, orthoAxis: null };
+  }
+  function startMoveAtPoint(pt) {
+    if (!state.dieline || !pt) return false;
+    const ref = VectorCAD.findNearestReference(state.dieline, pt);
+    if (!ref) {
+      vectorMessage('No hay ningún vector o guía cerca para mover.');
+      return false;
+    }
+    vectorDraft = {
+      moveRef: ref,
+      origin: { x: pt.x, y: pt.y },
+      lastCursor: { x: pt.x, y: pt.y }
+    };
+    vectorPointer = pt;
+    const distInp = document.getElementById('vector-move-dist');
+    if (distInp && !(moveCopyRepeatDist > 0)) distInp.value = '';
+    vectorRefreshControls();
+    vectorMessage(moveCopyRepeatDist > 0
+      ? `Vector agarrado (Copiar ${moveCopyRepeatDist} mm activo). Mueve el ratón en la dirección deseada y haz clic.`
+      : 'Vector agarrado. Clic: deposita libre (Shift: ortogonal) · Escribir cifra + Enter: distancia ortogonal · Ctrl+Shift+S: copiar y repetir.');
+    return true;
+  }
+  function applyActiveMove(clickPt = null, isCopyOverride = null, forceOrtho = false) {
+    if (!state.dieline || !vectorDraft?.moveRef) return false;
+    const isCopy = isCopyOverride !== null ? Boolean(isCopyOverride) : Boolean(moveCopyRepeatDist !== null && moveCopyRepeatDist > 0);
+    const typedDist = parseOptionalPositive('vector-move-dist');
+    const activeDist = typedDist || (moveCopyRepeatDist > 0 ? moveCopyRepeatDist : null);
+    const cursor = clickPt || vectorDraft.lastCursor || vectorPointer || lastCanvas2DMouse;
+    const { dx, dy, orthoAxis } = computeMoveDelta(vectorDraft.origin, cursor, activeDist, forceOrtho);
+    const movedDist = Math.hypot(dx, dy);
+    if (movedDist < 1e-4) {
+      vectorDraft = null;
+      const distInp = document.getElementById('vector-move-dist');
+      if (distInp && !(moveCopyRepeatDist > 0)) distInp.value = '';
+      render2FDieline();
+      return false;
+    }
+    lastMoveDist = +movedDist.toFixed(2);
+    const res = isCopy
+      ? VectorCAD.copyReference(state.dieline, vectorDraft.moveRef, dx, dy)
+      : VectorCAD.moveReference(state.dieline, vectorDraft.moveRef, dx, dy);
+    vectorDraft = null;
+    vectorSelection = null;
+    const distInp = document.getElementById('vector-move-dist');
+    if (distInp) {
+      if (!(moveCopyRepeatDist > 0)) distInp.value = '';
+      if (document.activeElement === distInp && typeof distInp.blur === 'function') distInp.blur();
+    }
+    if (res.entityType === 'guide') {
+      recordUndoState();
+      state.dieline = res.model;
+      markModelModified();
+      vectorRefreshControls();
+    } else {
+      commitVectorEdit(res.model);
+    }
+    const verb = isCopy ? 'copiado' : 'desplazado';
+    vectorMessage(orthoAxis
+      ? `Vector ${verb} ${movedDist.toFixed(1)} mm (${orthoAxis === 'x' ? 'horizontal' : 'vertical'}).`
+      : `Vector ${verb} ΔX: ${dx.toFixed(1)} mm, ΔY: ${(-dy).toFixed(1)} mm.`);
+    return true;
+  }
+  function applySmartTrimAtPoint(pt) {
+    return applyCutSpanAtPoint(pt);
+  }
+  function applyCutSpanAtPoint(pt) {
+    if (!state.dieline || !pt) return false;
+    try {
+      const res = VectorCAD.eraseSegmentSpan(state.dieline, pt);
+      vectorSelection = null;
+      if (res.entityType === 'guide') {
+        recordUndoState();
+        state.dieline = res.model;
+        markModelModified();
+        vectorRefreshControls();
+        vectorMessage('Trim (T): guía eliminada.');
+      } else {
+        commitVectorEdit(res.model);
+        vectorMessage(res.partial ? 'Trim (T): tramo entre cruces eliminado.' : 'Trim (T): vector completo eliminado.');
+      }
+      return true;
+    } catch (err) {
+      vectorMessage(err.message || String(err));
+      return false;
+    }
+  }
+
   function vectorCanvasClick(e) {
     if(!state.dieline)return;
-    const canvas=e.currentTarget;
+    const canvas=e.currentTarget||document.getElementById('canvas-2d');
+    if(!canvas)return;
     let p=vectorWorldPoint(e,canvas,true),raw=vectorWorldPoint(e,canvas);
-    const rect=canvas.getBoundingClientRect(),tf=get2DTransform(canvas,state.dieline.bounds),hit=VectorCAD.hit(state.dieline,raw,10*canvas.width/rect.width/tf.scale);
+    const rect=canvas.getBoundingClientRect(),tf=get2DTransform(canvas,getCanvasBounds(state.dieline));
+    const hitTol=10*canvas.width/rect.width/tf.scale;
+    const hit=VectorCAD.hit(state.dieline,raw,hitTol);
+    const guideHit=VectorCAD.hitGuide(state.dieline,raw,hitTol);
     const kind=document.getElementById('vector-kind').value==='fold'?'fold':'cut';
 
-    // Shift key orthogonal constraint for line
+    // Shift key orthogonal constraint for line / square constraint for rect
     if (vectorDraft?.point && (e.shiftKey || vectorPointer?._orthogonal)) {
       const dx = p.x - vectorDraft.point.x, dy = p.y - vectorDraft.point.y;
-      if (Math.abs(dx) >= Math.abs(dy)) p = { ...p, y: vectorDraft.point.y };
-      else p = { ...p, x: vectorDraft.point.x };
+      if (vectorTool === 'rect') {
+        const side = Math.max(Math.abs(dx), Math.abs(dy));
+        p = {
+          ...p,
+          x: vectorDraft.point.x + (dx >= 0 ? side : -side),
+          y: vectorDraft.point.y + (dy >= 0 ? side : -side)
+        };
+      } else {
+        if (Math.abs(dx) >= Math.abs(dy)) p = { ...p, y: vectorDraft.point.y };
+        else p = { ...p, x: vectorDraft.point.x };
+      }
     }
 
     try {
@@ -5546,48 +6366,296 @@
         vectorMessage(`Cota ${dimType} (${len.toFixed(1)} mm) trazada y actualizada en Medidas.`);
         return;
       }
-      if (vectorTool === 'handle') {
-        const w = Number(document.getElementById('vector-handle-width')?.value) || 80;
-        const h = Number(document.getElementById('vector-handle-height')?.value) || 25;
-        const r = Number(document.getElementById('vector-handle-radius')?.value) || 8;
-        const model = VectorCAD.handle(state.dieline, p, w, h, r, kind);
+      if (vectorTool === 'smart-trim') {
+        applyCutSpanAtPoint(raw);
+        return;
+      }
+      if (vectorTool === 'move') {
+        if (!vectorDraft?.moveRef) {
+          startMoveAtPoint(raw);
+          return;
+        }
+        applyActiveMove(p, null, Boolean(e.shiftKey));
+        return;
+      }
+      if (vectorTool === 'stroke') {
+        const ref = hit || (() => {
+          const nr = VectorCAD.findNearestReference(state.dieline, raw);
+          return nr && nr.type !== 'guide' ? nr : null;
+        })();
+        if (!ref) {
+          vectorMessage('Haz clic sobre un trazo para cambiarle el color.');
+          return;
+        }
+        const color = e.altKey ? null : (document.getElementById('vector-stroke-color')?.value || '#facc15');
+        const next = VectorCAD.setStrokeColor(state.dieline, ref, color);
+        commitVectorEdit(next);
+        vectorMessage(color ? `Color de trazo aplicado (${color}).` : 'Color de trazo restaurado.');
+        return;
+      }
+      if (vectorTool === 'mirror') {
+        const axisRef = mirrorAxisOrientation === 'h'
+          ? { type: 'guide', p0: { x: p.x, y: p.y }, v: { x: 1, y: 0 } }
+          : { type: 'guide', p0: { x: p.x, y: p.y }, v: { x: 0, y: 1 } };
+        const isCopy = document.getElementById('vector-mirror-copy')?.checked !== false;
+        const copies = Math.max(1, Math.min(50, Math.round(Number(document.getElementById('vector-mirror-count')?.value) || 1)));
+        let selItems = null;
+        if (vectorSelection?.type === 'multi' && vectorSelection.items?.length) {
+          selItems = vectorSelection.items;
+        } else if (vectorSelection?.type === 'line') {
+          const segs = VectorCAD.getReferenceSegments(state.dieline, vectorSelection);
+          if (segs.length > 1) {
+            const grp = segs[0]?.vectorGroup;
+            selItems = [];
+            for (const k of ['cut', 'fold']) {
+              (k === 'fold' ? state.dieline.foldSegments : state.dieline.cutSegments).forEach((s, idx) => {
+                if (s.vectorGroup === grp) selItems.push({ s, kind: k, index: idx });
+              });
+            }
+          } else {
+            selItems = [{ kind: vectorSelection.kind || 'cut', index: vectorSelection.index }];
+          }
+        }
+        const next = VectorCAD.mirrorSegments(state.dieline, selItems, axisRef, { isCopy, copies });
+        vectorSelection = null;
+        commitVectorEdit(next);
+        vectorMessage(copies > 1
+          ? `Array en espejo creado (${copies} copias).`
+          : (isCopy ? 'Copia en espejo creada.' : 'Espejo aplicado sobre la selección.'));
+        return;
+      }
+      if (vectorTool === 'group') {
+        if (hit) {
+          if (e.shiftKey) {
+            const chain = VectorCAD.selectConnectedChain(state.dieline, hit);
+            if (chain.items.length) {
+              vectorSelection = { type: 'multi', box: chain.box, items: chain.items };
+              vectorRefreshControls();
+              vectorMessage(`${chain.items.length} trazos seleccionados. Pulsa Ctrl+G para agrupar.`);
+              return;
+            }
+          }
+          vectorSelection = hit;
+          vectorRefreshControls();
+        }
+        return;
+      }
+      if (vectorTool === 'fill') {
+        const region = findClosedRegionAtPoint(state.dieline, raw);
+        if (!region) {
+          vectorMessage('Haz clic dentro de una figura cerrada para rellenarla de color.');
+          return;
+        }
+        recordUndoState();
+        if (!Array.isArray(state.dieline.regionFills)) state.dieline.regionFills = [];
+        // Quitar relleno previo en esa misma zona si existe
+        state.dieline.regionFills = state.dieline.regionFills.filter(f =>
+          !(Array.isArray(f.polygon) && f.polygon.length >= 3 && DielineEngine.pointInPolygon(raw, f.polygon) && !(f.holes || []).some(h => DielineEngine.pointInPolygon(raw, h)))
+        );
+        if (e.altKey) {
+          markModelModified();
+          render2FDieline();
+          vectorMessage('Relleno eliminado de esa zona.');
+          return;
+        }
+        const color = document.getElementById('vector-fill-color')?.value || '#38bdf8';
+        const opPct = Number(document.getElementById('vector-fill-opacity')?.value);
+        const opacity = Number.isFinite(opPct) ? Math.max(0.1, Math.min(1, opPct / 100)) : 0.8;
+        state.dieline.regionFills.push({
+          id: 'fill-' + Date.now() + '-' + Math.random().toString(36).slice(2),
+          polygon: region.polygon.map(pt => ({ x: pt.x, y: pt.y })),
+          holes: (region.holes || []).map(h => h.map(pt => ({ x: pt.x, y: pt.y }))),
+          color,
+          opacity
+        });
+        markModelModified();
+        render2FDieline();
+        vectorMessage(`Zona rellenada con color ${color}.`);
+        return;
+      }
+      if (vectorTool === 'parallel') {
+        // Modo Repetir distancia activo: cada clic crea un paralelo a la referencia más cercana
+        if (parallelLockedDist !== null && parallelLockedDist > 0) {
+          const ref = VectorCAD.findNearestReference(state.dieline, raw);
+          if (!ref) {
+            vectorMessage('No hay ninguna línea, círculo o guía de referencia en el lienzo.');
+            return;
+          }
+          const res = VectorCAD.addParallelEntity(state.dieline, ref, raw, parallelLockedDist);
+          vectorDraft = null; vectorSelection = null;
+          lastParallelDist = parallelLockedDist;
+          if (res.entityType === 'guide') {
+            recordUndoState();
+            state.dieline = res.model;
+            markModelModified();
+            vectorRefreshControls();
+          } else {
+            commitVectorEdit(res.model);
+          }
+          const typeLabel = res.entityType === 'circle' ? 'Círculo' : (res.entityType === 'segment' ? 'Línea' : 'Guía');
+          vectorMessage(`${typeLabel} paralelo creado a ${parallelLockedDist} mm (Repetir distancia activo).`);
+          return;
+        }
+
+        // Modo normal 2 clics: 1er clic captura el vector más cercano
+        if (!vectorDraft?.parallelRef) {
+          const ref = VectorCAD.findNearestReference(state.dieline, raw);
+          if (!ref) {
+            vectorMessage('No hay ninguna línea, círculo o guía de referencia en el lienzo.');
+            return;
+          }
+          vectorDraft = { parallelRef: ref, sidePoint: { x: raw.x, y: raw.y } };
+          vectorPointer = raw;
+          vectorRefreshControls();
+          vectorMessage('Referencia capturada. Mueve el ratón y haz 2º clic para colocar el paralelo, o pulsa Espacio para escribir la distancia.');
+          return;
+        }
+
+        // 2º clic: crea el paralelo en la posición del ratón (o con la distancia escrita)
+        const targetPt = raw;
+        const typedDist = parseOptionalPositive('vector-parallel-dist');
+        const dist = typedDist || VectorCAD.parallelDistanceToPoint(vectorDraft.parallelRef, targetPt);
+        if (!(dist >= 0.1)) {
+          vectorMessage('Mueve el ratón a una distancia mayor o pulsa Espacio para escribir la distancia.');
+          return;
+        }
+        const res = VectorCAD.addParallelEntity(state.dieline, vectorDraft.parallelRef, targetPt, +dist.toFixed(3));
+        lastParallelDist = +dist.toFixed(2);
+        vectorDraft = null; vectorSelection = null;
+        const distInp = document.getElementById('vector-parallel-dist');
+        if (distInp) distInp.value = '';
+        if (res.entityType === 'guide') {
+          recordUndoState();
+          state.dieline = res.model;
+          markModelModified();
+          vectorRefreshControls();
+        } else {
+          commitVectorEdit(res.model);
+        }
+        const typeLabel = res.entityType === 'circle' ? 'Círculo' : (res.entityType === 'segment' ? 'Línea' : 'Guía');
+        vectorMessage(`${typeLabel} paralelo creado a ${lastParallelDist} mm. Pulsa Ctrl+Shift+S para repetir esta distancia.`);
+        return;
+      }
+      if (vectorTool === 'guide') {
+        const customAngle = parseOptionalFinite('vector-guide-angle');
+        let model;
+        let msg;
+        if (customAngle !== null) {
+          model = VectorCAD.addGuide(state.dieline, 'a', p, customAngle);
+          msg = `Guía a ${customAngle}° colocada en (${p.x.toFixed(1)}, ${p.y.toFixed(1)}).`;
+        } else {
+          const pos = guideOrientation === 'h' ? p.y : p.x;
+          model = VectorCAD.addGuide(state.dieline, guideOrientation, pos);
+          msg = `Guía ${guideOrientation === 'h' ? 'horizontal (Y=' : 'vertical (X='}${pos.toFixed(1)} mm) colocada.`;
+        }
+        vectorDraft = null; vectorSelection = null;
+        recordUndoState();
+        state.dieline = model;
+        markModelModified();
+        vectorRefreshControls();
+        vectorMessage(msg);
+        return;
+      }
+      if (vectorTool === 'rect') {
+        const fixedW = parseOptionalPositive('vector-rect-width');
+        const fixedH = parseOptionalPositive('vector-rect-height');
+        if (fixedW !== null && fixedH !== null) {
+          const p1 = { x: p.x - fixedW / 2, y: p.y - fixedH / 2 };
+          const p2 = { x: p.x + fixedW / 2, y: p.y + fixedH / 2 };
+          const model = VectorCAD.rectangle(state.dieline, p1, p2, kind);
+          vectorDraft = null; vectorSelection = null;
+          commitVectorEdit(model);
+          vectorMessage(`Rectángulo ${fixedW}×${fixedH} mm colocado.`);
+          return;
+        }
+        if (!vectorDraft) {
+          vectorDraft = { point: p };
+          vectorPointer = p;
+          vectorMessage('Esquina inicial fijada. Pulsa la esquina opuesta para completar el rectángulo.');
+          render2FDieline();
+          return;
+        }
+        const model = VectorCAD.rectangle(state.dieline, vectorDraft.point, p, kind);
         vectorDraft = null; vectorSelection = null;
         commitVectorEdit(model);
-        vectorMessage(`Asa ${w}×${h} mm colocada en (${p.x.toFixed(1)}, ${p.y.toFixed(1)}).`);
+        vectorMessage('Rectángulo trazado.');
+        return;
+      }
+      if (vectorTool === 'handle') {
+        const fixedW = parseOptionalPositive('vector-handle-width');
+        const fixedH = parseOptionalPositive('vector-handle-height');
+        const fixedR = parseOptionalPositive('vector-handle-radius');
+        if (fixedW !== null && fixedH !== null) {
+          const r = fixedR !== null ? fixedR : Math.min(8, fixedW * 0.25, fixedH * 0.25);
+          const model = VectorCAD.handle(state.dieline, p, fixedW, fixedH, r, kind);
+          vectorDraft = null; vectorSelection = null;
+          commitVectorEdit(model);
+          vectorMessage(`Asa ${fixedW}×${fixedH} mm colocada en (${p.x.toFixed(1)}, ${p.y.toFixed(1)}).`);
+          return;
+        }
+        if (!vectorDraft) {
+          vectorDraft = { point: p };
+          vectorPointer = p;
+          vectorMessage('Primera esquina del asa fijada. Pulsa la esquina opuesta para definir su tamaño.');
+          render2FDieline();
+          return;
+        }
+        const w = Math.abs(p.x - vectorDraft.point.x);
+        const h = Math.abs(p.y - vectorDraft.point.y);
+        const center = { x: (vectorDraft.point.x + p.x) / 2, y: (vectorDraft.point.y + p.y) / 2 };
+        const r = fixedR !== null ? fixedR : Math.min(8, w * 0.25, h * 0.25);
+        const model = VectorCAD.handle(state.dieline, center, w, h, r, kind);
+        vectorDraft = null; vectorSelection = null;
+        commitVectorEdit(model);
+        vectorMessage(`Asa ${w.toFixed(1)}×${h.toFixed(1)} mm trazada.`);
         return;
       }
       if (vectorTool === 'circle') {
-        const presetRadius = Number(document.getElementById('vector-circle-radius')?.value) || 12;
-        if (!vectorDraft) {
-          // If modal has radius configured, directly place circle on click!
+        const presetRadius = parseOptionalPositive('vector-circle-radius');
+        if (presetRadius !== null) {
           const model = VectorCAD.circle(state.dieline, p, presetRadius, kind);
           vectorDraft = null; vectorSelection = null;
           commitVectorEdit(model);
           vectorMessage(`Círculo R ${presetRadius} mm colocado en (${p.x.toFixed(1)}, ${p.y.toFixed(1)}).`);
           return;
         }
-        const model = VectorCAD.circle(state.dieline, vectorDraft.point, Math.hypot(p.x - vectorDraft.point.x, p.y - vectorDraft.point.y), kind);
-        vectorDraft = null; vectorSelection = null;
-        commitVectorEdit(model);
-        return;
-      }
-      if (vectorTool === 'line') {
-        const fixedLen = Number(document.getElementById('vector-line-len')?.value);
         if (!vectorDraft) {
           vectorDraft = { point: p };
           vectorPointer = p;
-          vectorMessage('Pulsa el final de la línea. Mantén Mayús para ortogonal.');
+          vectorMessage('Centro del círculo fijado. Mueve el cursor y pulsa para definir el radio.');
           render2FDieline();
           return;
         }
-        let endP = p;
-        if (fixedLen > 0) {
-          const ang = Math.atan2(p.y - vectorDraft.point.y, p.x - vectorDraft.point.x);
-          endP = { x: vectorDraft.point.x + Math.cos(ang) * fixedLen, y: vectorDraft.point.y + Math.sin(ang) * fixedLen };
-        }
-        const model = VectorCAD.addLine(state.dieline, vectorDraft.point, endP, kind);
+        const radius = Math.hypot(p.x - vectorDraft.point.x, p.y - vectorDraft.point.y);
+        const model = VectorCAD.circle(state.dieline, vectorDraft.point, radius, kind);
         vectorDraft = null; vectorSelection = null;
         commitVectorEdit(model);
+        vectorMessage(`Círculo R ${radius.toFixed(1)} mm trazado.`);
+        return;
+      }
+      if (vectorTool === 'line') {
+        const fixedLen = parseOptionalPositive('vector-line-len') || 0;
+        const fixedAngle = parseOptionalFinite('vector-line-angle');
+        if (!vectorDraft) {
+          vectorDraft = { point: p };
+          vectorPointer = p;
+          vectorMessage('Pulsa el siguiente punto para continuar la línea (Esc para terminar). Mantén Mayús para ortogonal.');
+          render2FDieline();
+          return;
+        }
+        const endP = computeLineEndPoint(vectorDraft.point, p, fixedLen, fixedAngle);
+        const model = VectorCAD.addLine(state.dieline, vectorDraft.point, endP, kind);
+        // Encadenar automáticamente: el final de esta línea pasa a ser el inicio de la siguiente hasta pulsar Esc
+        vectorDraft = { point: { x: endP.x, y: endP.y } };
+        vectorPointer = { x: endP.x, y: endP.y };
+        vectorSelection = null;
+        // Longitud y ángulo son de un solo uso: limpiar tras trazar la línea
+        const lenInp = document.getElementById('vector-line-len');
+        const angInp = document.getElementById('vector-line-angle');
+        if (lenInp) lenInp.value = '';
+        if (angInp) angInp.value = '';
+        commitVectorEdit(model);
+        vectorMessage('Línea trazada. Pulsa el siguiente punto para continuar o Esc para terminar.');
         return;
       }
       if (vectorTool === 'select') {
@@ -5629,7 +6697,107 @@
           }
         }
 
-        vectorSelection = foundHole || hit;
+        if (foundHole && !e.shiftKey) {
+          vectorSelection = foundHole;
+          vectorRefreshControls();
+          return;
+        }
+
+        // 3. Trazo más cercano al cursor (hit directo o el vector más próximo)
+        const nearestHit = hit || (() => {
+          const nr = VectorCAD.findNearestReference(state.dieline, raw);
+          if (!nr) return null;
+          if (nr.type === 'guide') return { type: 'guide', id: nr.id, guide: nr.guide };
+          return { type: 'line', kind: nr.kind || 'cut', index: nr.index };
+        })();
+
+        // A. Ctrl + clic: añadir o deseleccionar el trazo más cercano al cursor
+        if ((e.ctrlKey || e.metaKey) && nearestHit?.type === 'line') {
+          const existing = [];
+          if (vectorSelection?.type === 'multi' && Array.isArray(vectorSelection.items)) {
+            for (const it of vectorSelection.items) {
+              const s = VectorCAD.get(state.dieline, it);
+              if (s) existing.push({ s, kind: it.kind || 'cut', index: it.index });
+            }
+          } else if (vectorSelection?.type === 'line') {
+            const prevSeg = VectorCAD.get(state.dieline, vectorSelection);
+            if (prevSeg) existing.push({ s: prevSeg, kind: vectorSelection.kind || 'cut', index: vectorSelection.index });
+          }
+          const alreadyIdx = existing.findIndex(it => it.kind === nearestHit.kind && it.index === nearestHit.index);
+          if (alreadyIdx >= 0) {
+            existing.splice(alreadyIdx, 1);
+            if (existing.length === 0) {
+              vectorSelection = null;
+              lastSelectedAnchor = null;
+            } else if (existing.length === 1) {
+              vectorSelection = { type: 'line', kind: existing[0].kind, index: existing[0].index };
+              lastSelectedAnchor = vectorSelection;
+            } else {
+              vectorSelection = buildMultiSelectionFromItems(existing);
+            }
+            vectorRefreshControls();
+            vectorMessage(`Trazo deseleccionado (${existing.length} seleccionados).`);
+            return;
+          }
+          const newSeg = VectorCAD.get(state.dieline, nearestHit);
+          if (newSeg) existing.push({ s: newSeg, kind: nearestHit.kind, index: nearestHit.index });
+          lastSelectedAnchor = nearestHit;
+          vectorSelection = existing.length === 1
+            ? { type: 'line', kind: existing[0].kind, index: existing[0].index }
+            : buildMultiSelectionFromItems(existing);
+          vectorRefreshControls();
+          vectorMessage(`${existing.length} trazo(s) seleccionados (Ctrl + clic).`);
+          return;
+        }
+
+        // B. Shift + clic: seleccionar todos los vectores concatenados desde el primer vector seleccionado hasta el último
+        if (e.shiftKey && nearestHit?.type === 'line') {
+          const startRef = lastSelectedAnchor?.type === 'line'
+            ? lastSelectedAnchor
+            : (vectorSelection?.type === 'line'
+              ? vectorSelection
+              : (vectorSelection?.type === 'multi' && vectorSelection.items?.length
+                ? { type: 'line', kind: vectorSelection.items[0].kind || 'cut', index: vectorSelection.items[0].index }
+                : null));
+          if (startRef) {
+            const pathRes = VectorCAD.selectShortestConnectedPath(state.dieline, startRef, nearestHit);
+            if (pathRes.items.length > 0) {
+              vectorSelection = { type: 'multi', box: pathRes.box, items: pathRes.items };
+              lastSelectedAnchor = nearestHit;
+              vectorRefreshControls();
+              vectorMessage(`${pathRes.items.length} vectores concatenados seleccionados (Shift + clic).`);
+              return;
+            }
+          }
+        }
+
+        // C. Clic simple: el 1er clic selecciona, el 2º clic deselecciona
+        if (vectorSelection) {
+          vectorSelection = null;
+          lastSelectedAnchor = null;
+          vectorRefreshControls();
+          vectorMessage('Selección limpiada.');
+          return;
+        }
+
+        // Si 'Mismo color de trazo' está activo, seleccionar todos los trazos del mismo color
+        if (selectSameColor && nearestHit?.type === 'line') {
+          const seg = VectorCAD.get(state.dieline, nearestHit);
+          if (seg) {
+            const col = getSegmentEffectiveColor(seg, nearestHit.kind);
+            const matching = findSegmentsByColor(state.dieline, col);
+            if (matching.length > 0) {
+              vectorSelection = buildMultiSelectionFromItems(matching);
+              lastSelectedAnchor = nearestHit;
+              vectorRefreshControls();
+              vectorMessage(`${matching.length} trazos con el mismo color seleccionados.`);
+              return;
+            }
+          }
+        }
+
+        vectorSelection = foundHole || nearestHit || guideHit;
+        lastSelectedAnchor = vectorSelection?.type === 'line' ? vectorSelection : null;
         vectorRefreshControls();
         return;
       }
@@ -5639,6 +6807,15 @@
         if (originInp) originInp.value = `${p.x.toFixed(2)} ${p.y.toFixed(2)}`;
         vectorMessage(`Origen de escala fijado en (${p.x.toFixed(2)}, ${p.y.toFixed(2)}).`);
         render2FDieline();
+        return;
+      }
+      if (vectorTool === 'erase' && !hit && guideHit) {
+        recordUndoState();
+        state.dieline = VectorCAD.deleteGuide(state.dieline, guideHit.id);
+        vectorSelection = null;
+        markModelModified();
+        vectorRefreshControls();
+        vectorMessage('Guía eliminada.');
         return;
       }
       if (!hit) { vectorMessage('Pulsa sobre una línea de corte o de hendido.'); return; }
@@ -5654,18 +6831,6 @@
   }
   function drawVectorDraft(ctx,tf,dpr) {
     if (!vectorEditing) return;
-    if(vectorDraft&&vectorPointer&&['rectangle','parallel'].includes(vectorTool)){
-      ctx.save();ctx.strokeStyle=vectorDraft.kind==='fold'?'#e5007d':'#009ee3';ctx.lineWidth=1.5*dpr;ctx.setLineDash([5*dpr,4*dpr]);
-      ctx.beginPath();
-      if(vectorTool==='rectangle'){
-        const p=vectorDraft.point,q=vectorPointer;
-        ctx.rect(tf.toScreenX(p.x),tf.toScreenY(p.y),tf.toScreenX(q.x)-tf.toScreenX(p.x),tf.toScreenY(q.y)-tf.toScreenY(p.y));
-      }else{
-        const s=VectorCAD.parallelOffset(vectorDraft.segment,vectorPointer).segment;
-        ctx.moveTo(tf.toScreenX(s.x1),tf.toScreenY(s.y1));ctx.lineTo(tf.toScreenX(s.x2),tf.toScreenY(s.y2));
-      }
-      ctx.stroke();ctx.restore();return;
-    }
 
     // A. Render live rectangular marquee crossing selection
     if (boxSelect && Math.hypot(boxSelect.curX - boxSelect.startX, boxSelect.curY - boxSelect.startY) > 2) {
@@ -5704,23 +6869,45 @@
       ctx.restore();
     }
 
-    // B. Highlight multi-segment selection
+    // B. Highlight multi-segment or single-line selection with dynamic color glow (mismo color del vector, o blanco si hay varios colores)
     if (vectorSelection?.type === 'multi' && vectorSelection?.items?.length) {
-      ctx.save();
-      ctx.strokeStyle = '#00e5ff';
-      ctx.lineWidth = 2.8 * dpr;
-      ctx.shadowColor = 'rgba(0, 229, 255, 0.7)';
-      ctx.shadowBlur = 8 * dpr;
-      for (const item of vectorSelection.items) {
+      const liveEntries = vectorSelection.items.map(item => {
         const seg = (item.kind === 'fold' ? state.dieline.foldSegments : state.dieline.cutSegments)[item.index];
-        if (seg) {
+        return seg ? { s: seg, kind: item.kind || 'cut' } : null;
+      }).filter(Boolean);
+      if (liveEntries.length) {
+        const glowColor = getSelectionGlowColor(liveEntries);
+        ctx.save();
+        ctx.strokeStyle = glowColor;
+        ctx.lineWidth = 3 * dpr;
+        ctx.shadowColor = glowColor;
+        ctx.shadowBlur = 10 * dpr;
+        for (const { s: seg } of liveEntries) {
           ctx.beginPath();
           ctx.moveTo(tf.toScreenX(seg.x1), tf.toScreenY(seg.y1));
           ctx.lineTo(tf.toScreenX(seg.x2), tf.toScreenY(seg.y2));
           ctx.stroke();
         }
+        ctx.restore();
       }
-      ctx.restore();
+    } else if (vectorSelection?.type === 'line') {
+      const segs = VectorCAD.getReferenceSegments(state.dieline, vectorSelection);
+      if (segs.length) {
+        const kind = vectorSelection.kind || 'cut';
+        const glowColor = getSelectionGlowColor(segs.map(s => ({ s, kind })));
+        ctx.save();
+        ctx.strokeStyle = glowColor;
+        ctx.lineWidth = 3 * dpr;
+        ctx.shadowColor = glowColor;
+        ctx.shadowBlur = 10 * dpr;
+        for (const seg of segs) {
+          ctx.beginPath();
+          ctx.moveTo(tf.toScreenX(seg.x1), tf.toScreenY(seg.y1));
+          ctx.lineTo(tf.toScreenX(seg.x2), tf.toScreenY(seg.y2));
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
     }
 
     // 0. Render dragging hole ghost
@@ -5772,7 +6959,219 @@
       }
     }
 
+    // 1b. Render visible Bézier handles and anchors for all bezierPaths (manipulables en Pluma y Seleccionar)
+    const drawBezierNodeControls = (path) => {
+      if (!path || !Array.isArray(path.nodes) || !path.nodes.length) return;
+      ctx.save();
+      for (const n of path.nodes) {
+        const ax = tf.toScreenX(n.x), ay = tf.toScreenY(n.y);
+        ctx.strokeStyle = '#38bdf8';
+        ctx.fillStyle = '#38bdf8';
+        ctx.lineWidth = 1.2 * dpr;
+        if (n.handleIn) {
+          const hx = tf.toScreenX(n.handleIn.x), hy = tf.toScreenY(n.handleIn.y);
+          ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(hx, hy); ctx.stroke();
+          ctx.beginPath(); ctx.arc(hx, hy, 3.8 * dpr, 0, Math.PI * 2); ctx.fill();
+        }
+        if (n.handleOut) {
+          const hx = tf.toScreenX(n.handleOut.x), hy = tf.toScreenY(n.handleOut.y);
+          ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(hx, hy); ctx.stroke();
+          ctx.beginPath(); ctx.arc(hx, hy, 3.8 * dpr, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#0284c7';
+        ctx.lineWidth = 1.6 * dpr;
+        ctx.fillRect(ax - 3.5 * dpr, ay - 3.5 * dpr, 7 * dpr, 7 * dpr);
+        ctx.strokeRect(ax - 3.5 * dpr, ay - 3.5 * dpr, 7 * dpr, 7 * dpr);
+      }
+      ctx.restore();
+    };
+
+    if (Array.isArray(state.dieline?.bezierPaths) && state.dieline.bezierPaths.length > 0) {
+      for (const bp of state.dieline.bezierPaths) {
+        drawBezierNodeControls(bp);
+      }
+    }
+
+    // 1c. Active Pen Bézier path draft & live curve preview
+    if (vectorDraft?.penPath) {
+      const bp = vectorDraft.penPath;
+      const strokeColor = bp.kind === 'fold' ? '#e5007d' : '#009ee3';
+      ctx.save();
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 1.8 * dpr;
+      const pts = VectorCAD.sampleBezierPathPoints(bp, 24);
+      if (pts.length >= 2) {
+        ctx.beginPath();
+        pts.forEach((pt, idx) => {
+          const sx = tf.toScreenX(pt.x), sy = tf.toScreenY(pt.y);
+          if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        });
+        ctx.stroke();
+      }
+      // Live preview curve from last node to cursor (when not currently dragging a handle)
+      if (!penDrag && vectorPointer && bp.nodes.length >= 1) {
+        const last = bp.nodes[bp.nodes.length - 1];
+        const c1 = last.handleOut || { x: last.x, y: last.y };
+        ctx.setLineDash([5 * dpr, 4 * dpr]);
+        ctx.beginPath();
+        ctx.moveTo(tf.toScreenX(last.x), tf.toScreenY(last.y));
+        ctx.bezierCurveTo(
+          tf.toScreenX(c1.x), tf.toScreenY(c1.y),
+          tf.toScreenX(vectorPointer.x), tf.toScreenY(vectorPointer.y),
+          tf.toScreenX(vectorPointer.x), tf.toScreenY(vectorPointer.y)
+        );
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+      drawBezierNodeControls(bp);
+    }
+
     if (!vectorPointer) return;
+
+    // 1d. Fill tool hover preview
+    if (vectorTool === 'fill') {
+      const region = findClosedRegionAtPoint(state.dieline, vectorPointer);
+      if (region && Array.isArray(region.polygon) && region.polygon.length >= 3) {
+        ctx.save();
+        ctx.beginPath();
+        region.polygon.forEach((pt, idx) => {
+          const sx = tf.toScreenX(pt.x), sy = tf.toScreenY(pt.y);
+          if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+        });
+        ctx.closePath();
+        for (const hole of (region.holes || [])) {
+          hole.forEach((pt, idx) => {
+            const sx = tf.toScreenX(pt.x), sy = tf.toScreenY(pt.y);
+            if (idx === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+          });
+          ctx.closePath();
+        }
+        ctx.fillStyle = document.getElementById('vector-fill-color')?.value || '#38bdf8';
+        ctx.globalAlpha = 0.28;
+        ctx.fill('evenodd');
+        ctx.globalAlpha = 0.9;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5 * dpr;
+        ctx.setLineDash([4 * dpr, 3 * dpr]);
+        ctx.stroke();
+        ctx.restore();
+      }
+      return;
+    }
+
+    // 1e. Move tool ghost preview (resalta el vector agarrado y muestra fantasma libre u ortogonal)
+    if (vectorTool === 'move') {
+      const hasGrabbed = Boolean(vectorDraft?.moveRef);
+      const ref = hasGrabbed ? vectorDraft.moveRef : VectorCAD.findNearestReference(state.dieline, vectorPointer);
+      if (ref) {
+        const diag = Math.hypot(ctx.canvas.width, ctx.canvas.height) + 200;
+        const segs = VectorCAD.getReferenceSegments(state.dieline, ref);
+        ctx.save();
+        // Resaltar vector original
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
+        ctx.lineWidth = 2.2 * dpr;
+        ctx.beginPath();
+        if (ref.type === 'guide') {
+          const sx0 = tf.toScreenX(ref.p0.x), sy0 = tf.toScreenY(ref.p0.y);
+          ctx.moveTo(sx0 - ref.v.x * diag, sy0 - ref.v.y * diag);
+          ctx.lineTo(sx0 + ref.v.x * diag, sy0 + ref.v.y * diag);
+        } else {
+          for (const s of segs) {
+            ctx.moveTo(tf.toScreenX(s.x1), tf.toScreenY(s.y1));
+            ctx.lineTo(tf.toScreenX(s.x2), tf.toScreenY(s.y2));
+          }
+        }
+        ctx.stroke();
+
+        // Si ya está agarrado, dibujar el fantasma desplazado
+        if (hasGrabbed) {
+          const isEditingDist = document.activeElement?.id === 'vector-move-dist';
+          if (!isEditingDist && vectorPointer) {
+            vectorDraft.lastCursor = { x: vectorPointer.x, y: vectorPointer.y };
+          }
+          const typedDist = parseOptionalPositive('vector-move-dist');
+          const activeDist = typedDist || (moveCopyRepeatDist > 0 ? moveCopyRepeatDist : null);
+          const curPt = isEditingDist ? (vectorDraft.lastCursor || vectorPointer) : vectorPointer;
+          const { dx, dy, orthoAxis } = computeMoveDelta(vectorDraft.origin, curPt, activeDist, moveShiftHeld);
+
+          const isCopyMode = moveCopyRepeatDist !== null && moveCopyRepeatDist > 0;
+          ctx.strokeStyle = isCopyMode ? '#38bdf8' : '#22c55e';
+          ctx.lineWidth = 1.8 * dpr;
+          ctx.setLineDash([6 * dpr, 4 * dpr]);
+          ctx.beginPath();
+          if (ref.type === 'guide') {
+            const sx0 = tf.toScreenX(ref.p0.x + dx), sy0 = tf.toScreenY(ref.p0.y + dy);
+            ctx.moveTo(sx0 - ref.v.x * diag, sy0 - ref.v.y * diag);
+            ctx.lineTo(sx0 + ref.v.x * diag, sy0 + ref.v.y * diag);
+          } else {
+            for (const s of segs) {
+              ctx.moveTo(tf.toScreenX(s.x1 + dx), tf.toScreenY(s.y1 + dy));
+              ctx.lineTo(tf.toScreenX(s.x2 + dx), tf.toScreenY(s.y2 + dy));
+            }
+          }
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = isCopyMode ? '#38bdf8' : '#4ade80';
+          ctx.font = 11.5 * dpr + 'px sans-serif';
+          const prefix = isCopyMode ? '📋 ' : '';
+          const label = orthoAxis
+            ? `${prefix}${orthoAxis === 'x' ? '↔' : '↕'} ${Math.hypot(dx, dy).toFixed(1)} mm`
+            : `${prefix}ΔX ${dx.toFixed(1)} · ΔY ${(-dy).toFixed(1)} mm`;
+          ctx.fillText(label, tf.toScreenX(vectorDraft.origin.x + dx) + 10 * dpr, tf.toScreenY(vectorDraft.origin.y + dy) - 8 * dpr);
+        }
+        ctx.restore();
+      }
+      return;
+    }
+
+    // 1f. Mirror axis interactive guide preview & Stroke hover highlight
+    if (vectorTool === 'mirror') {
+      const q = vectorPointer;
+      const diag = Math.hypot(ctx.canvas.width, ctx.canvas.height) + 200;
+      ctx.save();
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 1.8 * dpr;
+      ctx.setLineDash([8 * dpr, 5 * dpr]);
+      ctx.beginPath();
+      let label;
+      if (mirrorAxisOrientation === 'h') {
+        const sy = tf.toScreenY(q.y);
+        ctx.moveTo(0, sy);
+        ctx.lineTo(ctx.canvas.width, sy);
+        label = `Eje espejo Y = ${q.y.toFixed(1)} mm`;
+      } else {
+        const sx = tf.toScreenX(q.x);
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, ctx.canvas.height);
+        label = `Eje espejo X = ${q.x.toFixed(1)} mm`;
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#facc15';
+      ctx.font = 11.5 * dpr + 'px sans-serif';
+      ctx.fillText(label, tf.toScreenX(q.x) + 10 * dpr, tf.toScreenY(q.y) - 8 * dpr);
+      ctx.restore();
+      return;
+    }
+    if (vectorTool === 'stroke') {
+      const ref = VectorCAD.findNearestReference(state.dieline, vectorPointer);
+      if (ref && ref.type !== 'guide') {
+        const segs = VectorCAD.getReferenceSegments(state.dieline, ref);
+        ctx.save();
+        ctx.strokeStyle = document.getElementById('vector-stroke-color')?.value || '#facc15';
+        ctx.lineWidth = 3 * dpr;
+        ctx.beginPath();
+        for (const s of segs) {
+          ctx.moveTo(tf.toScreenX(s.x1), tf.toScreenY(s.y1));
+          ctx.lineTo(tf.toScreenX(s.x2), tf.toScreenY(s.y2));
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+      return;
+    }
 
     // 2. Magnetic Snap Marker
     if (vectorPointer.snapped) {
@@ -5799,47 +7198,221 @@
       ctx.restore();
     }
 
-    // 3. Handle Tool preview ghost
-    if (vectorTool === 'handle') {
-      const w = Number(document.getElementById('vector-handle-width')?.value) || 80;
-      const h = Number(document.getElementById('vector-handle-height')?.value) || 25;
-      const r = Number(document.getElementById('vector-handle-radius')?.value) || 8;
+    // 2b. Parallel Tool preview (resalta referencia y previsualiza línea, círculo o guía paralela)
+    if (vectorTool === 'parallel') {
+      const hasCaptured = Boolean(vectorDraft?.parallelRef);
+      const ref = hasCaptured ? vectorDraft.parallelRef : VectorCAD.findNearestReference(state.dieline, vectorPointer);
+      const targetPt = hasCaptured
+        ? (document.activeElement?.id === 'vector-parallel-dist' && vectorDraft.sidePoint ? vectorDraft.sidePoint : vectorPointer)
+        : vectorPointer;
+      if (ref) {
+        const diag = Math.hypot(ctx.canvas.width, ctx.canvas.height) + 200;
+        ctx.save();
+        // 1. Resaltar la referencia (segmento, círculo o guía)
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.9)';
+        ctx.lineWidth = 2.2 * dpr;
+        ctx.beginPath();
+        if (ref.type === 'circle') {
+          ctx.arc(tf.toScreenX(ref.cx), tf.toScreenY(ref.cy), ref.radius * tf.scale, 0, Math.PI * 2);
+        } else if (ref.type === 'segment' && ref.segment) {
+          ctx.moveTo(tf.toScreenX(ref.segment.x1), tf.toScreenY(ref.segment.y1));
+          ctx.lineTo(tf.toScreenX(ref.segment.x2), tf.toScreenY(ref.segment.y2));
+        } else {
+          const sx0 = tf.toScreenX(ref.p0.x), sy0 = tf.toScreenY(ref.p0.y);
+          ctx.moveTo(sx0 - ref.v.x * diag, sy0 - ref.v.y * diag);
+          ctx.lineTo(sx0 + ref.v.x * diag, sy0 + ref.v.y * diag);
+        }
+        ctx.stroke();
+
+        // 2. Previsualizar el paralelo (si ya hubo 1er clic o si Repetir distancia está activo)
+        if (hasCaptured || (parallelLockedDist !== null && parallelLockedDist > 0)) {
+          const typedDist = parseOptionalPositive('vector-parallel-dist');
+          const liveDist = VectorCAD.parallelDistanceToPoint(ref, targetPt);
+          const previewDist = parallelLockedDist || typedDist || liveDist;
+          if (previewDist >= 0.1) {
+            try {
+              const spec = VectorCAD.parallelEntityPreview(ref, targetPt, previewDist);
+              const color = spec.type === 'guide'
+                ? 'rgba(148, 197, 255, 0.7)'
+                : (spec.kind === 'fold' ? '#e5007d' : '#009ee3');
+              ctx.strokeStyle = color;
+              ctx.lineWidth = 1.6 * dpr;
+              ctx.setLineDash([6 * dpr, 4 * dpr]);
+              ctx.beginPath();
+              if (spec.type === 'circle') {
+                ctx.arc(tf.toScreenX(spec.cx), tf.toScreenY(spec.cy), spec.radius * tf.scale, 0, Math.PI * 2);
+              } else if (spec.type === 'segment') {
+                ctx.moveTo(tf.toScreenX(spec.p1.x), tf.toScreenY(spec.p1.y));
+                ctx.lineTo(tf.toScreenX(spec.p2.x), tf.toScreenY(spec.p2.y));
+              } else {
+                const px = tf.toScreenX(spec.pOffset.x), py = tf.toScreenY(spec.pOffset.y);
+                ctx.moveTo(px - spec.v.x * diag, py - spec.v.y * diag);
+                ctx.lineTo(px + spec.v.x * diag, py + spec.v.y * diag);
+              }
+              ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.fillStyle = color;
+              ctx.font = 11.5 * dpr + 'px sans-serif';
+              const tag = parallelLockedDist
+                ? `Paralelo ${previewDist.toFixed(1)} mm 🔒`
+                : `Paralelo ${previewDist.toFixed(1)} mm`;
+              ctx.fillText(tag, tf.toScreenX(targetPt.x) + 10 * dpr, tf.toScreenY(targetPt.y) - 8 * dpr);
+            } catch {}
+          }
+        }
+        ctx.restore();
+      }
+      return;
+    }
+
+    // 3. Guide Tool infinite preview (horizontal, vertical o ángulo personalizado)
+    if (vectorTool === 'guide') {
       const q = vectorPointer;
+      const customAngle = parseOptionalFinite('vector-guide-angle');
       ctx.save();
-      ctx.strokeStyle = '#009ee3';
-      ctx.lineWidth = 1.5 * dpr;
-      ctx.setLineDash([4 * dpr, 3 * dpr]);
+      ctx.strokeStyle = 'rgba(148, 197, 255, 0.55)';
+      ctx.lineWidth = 1.2 * dpr;
+      ctx.setLineDash([8 * dpr, 6 * dpr]);
       ctx.beginPath();
-      const rC = Math.max(0, Math.min(r, w/2, h/2));
-      const x1 = tf.toScreenX(q.x - w/2), y1 = tf.toScreenY(q.y - h/2);
-      const sw = w * tf.scale, sh = h * tf.scale, sr = rC * tf.scale;
-      if (ctx.roundRect) ctx.roundRect(x1, y1, sw, sh, sr);
-      else ctx.rect(x1, y1, sw, sh);
+      let label;
+      if (customAngle !== null) {
+        const rad = customAngle * Math.PI / 180;
+        const dx = Math.cos(rad);
+        const dy = -Math.sin(rad);
+        const diag = Math.hypot(ctx.canvas.width, ctx.canvas.height) + 200;
+        const sx = tf.toScreenX(q.x), sy = tf.toScreenY(q.y);
+        ctx.moveTo(sx - dx * diag, sy - dy * diag);
+        ctx.lineTo(sx + dx * diag, sy + dy * diag);
+        label = `Guía ${customAngle}°`;
+      } else if (guideOrientation === 'h') {
+        const sy = tf.toScreenY(q.y);
+        ctx.moveTo(0, sy);
+        ctx.lineTo(ctx.canvas.width, sy);
+        label = `Guía Y = ${q.y.toFixed(1)} mm`;
+      } else {
+        const sx = tf.toScreenX(q.x);
+        ctx.moveTo(sx, 0);
+        ctx.lineTo(sx, ctx.canvas.height);
+        label = `Guía X = ${q.x.toFixed(1)} mm`;
+      }
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = '#009ee3';
+      ctx.fillStyle = '#93c5fd';
       ctx.font = 11 * dpr + 'px sans-serif';
-      ctx.fillText(`Asa ${w}×${h} mm`, x1, y1 - 6 * dpr);
+      ctx.fillText(label, tf.toScreenX(q.x) + 10 * dpr, tf.toScreenY(q.y) - 8 * dpr);
       ctx.restore();
       return;
     }
 
-    // 4. Circle Tool preview without draft
+    // 3b. Rectangle Tool preview (fixed or manual)
+    if (vectorTool === 'rect') {
+      const fixedW = parseOptionalPositive('vector-rect-width');
+      const fixedH = parseOptionalPositive('vector-rect-height');
+      const strokeColor = document.getElementById('vector-kind').value === 'fold' ? '#e5007d' : '#009ee3';
+      if (fixedW !== null && fixedH !== null) {
+        const q = vectorPointer;
+        const x1 = tf.toScreenX(q.x - fixedW / 2), y1 = tf.toScreenY(q.y - fixedH / 2);
+        const sw = fixedW * tf.scale, sh = fixedH * tf.scale;
+        ctx.save();
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 1.5 * dpr;
+        ctx.setLineDash([5 * dpr, 4 * dpr]);
+        ctx.strokeRect(x1, y1, sw, sh);
+        ctx.setLineDash([]);
+        ctx.fillStyle = strokeColor;
+        ctx.font = 11 * dpr + 'px sans-serif';
+        ctx.fillText(`${fixedW.toFixed(1)} × ${fixedH.toFixed(1)} mm`, x1, y1 - 6 * dpr);
+        ctx.restore();
+        return;
+      }
+      if (vectorDraft?.point) {
+        const p = vectorDraft.point, q = vectorPointer;
+        const minX = Math.min(p.x, q.x), minY = Math.min(p.y, q.y);
+        const w = Math.abs(q.x - p.x), h = Math.abs(q.y - p.y);
+        const x1 = tf.toScreenX(minX), y1 = tf.toScreenY(minY);
+        ctx.save();
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 1.5 * dpr;
+        ctx.setLineDash([5 * dpr, 4 * dpr]);
+        ctx.strokeRect(x1, y1, w * tf.scale, h * tf.scale);
+        ctx.setLineDash([]);
+        ctx.fillStyle = strokeColor;
+        ctx.font = 11 * dpr + 'px sans-serif';
+        ctx.fillText(`${w.toFixed(1)} × ${h.toFixed(1)} mm`, tf.toScreenX(q.x) + 8 * dpr, tf.toScreenY(q.y) - 8 * dpr);
+        ctx.restore();
+      }
+      return;
+    }
+
+    // 3c. Handle Tool preview ghost (fixed or manual)
+    if (vectorTool === 'handle') {
+      const fixedW = parseOptionalPositive('vector-handle-width');
+      const fixedH = parseOptionalPositive('vector-handle-height');
+      const fixedR = parseOptionalPositive('vector-handle-radius');
+      const strokeColor = document.getElementById('vector-kind').value === 'fold' ? '#e5007d' : '#009ee3';
+      if (fixedW !== null && fixedH !== null) {
+        const q = vectorPointer;
+        const r = fixedR !== null ? fixedR : Math.min(8, fixedW * 0.25, fixedH * 0.25);
+        const rC = Math.max(0, Math.min(r, fixedW / 2, fixedH / 2));
+        const x1 = tf.toScreenX(q.x - fixedW / 2), y1 = tf.toScreenY(q.y - fixedH / 2);
+        const sw = fixedW * tf.scale, sh = fixedH * tf.scale, sr = rC * tf.scale;
+        ctx.save();
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 1.5 * dpr;
+        ctx.setLineDash([4 * dpr, 3 * dpr]);
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(x1, y1, sw, sh, sr);
+        else ctx.rect(x1, y1, sw, sh);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = strokeColor;
+        ctx.font = 11 * dpr + 'px sans-serif';
+        ctx.fillText(`Asa ${fixedW}×${fixedH} mm`, x1, y1 - 6 * dpr);
+        ctx.restore();
+        return;
+      }
+      if (vectorDraft?.point) {
+        const p = vectorDraft.point, q = vectorPointer;
+        const minX = Math.min(p.x, q.x), minY = Math.min(p.y, q.y);
+        const w = Math.abs(q.x - p.x), h = Math.abs(q.y - p.y);
+        const r = fixedR !== null ? fixedR : Math.min(8, w * 0.25, h * 0.25);
+        const rC = Math.max(0, Math.min(r, w / 2, h / 2));
+        const x1 = tf.toScreenX(minX), y1 = tf.toScreenY(minY);
+        ctx.save();
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 1.5 * dpr;
+        ctx.setLineDash([4 * dpr, 3 * dpr]);
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(x1, y1, w * tf.scale, h * tf.scale, rC * tf.scale);
+        else ctx.rect(x1, y1, w * tf.scale, h * tf.scale);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = strokeColor;
+        ctx.font = 11 * dpr + 'px sans-serif';
+        ctx.fillText(`Asa ${w.toFixed(1)}×${h.toFixed(1)} mm`, tf.toScreenX(q.x) + 8 * dpr, tf.toScreenY(q.y) - 8 * dpr);
+        ctx.restore();
+      }
+      return;
+    }
+
+    // 4. Circle Tool preview (fixed radius when typed, otherwise falls through to manual draft)
     if (vectorTool === 'circle' && !vectorDraft?.point) {
-      const r = Number(document.getElementById('vector-circle-radius')?.value) || 12;
-      const q = vectorPointer;
-      ctx.save();
-      ctx.strokeStyle = '#009ee3';
-      ctx.lineWidth = 1.5 * dpr;
-      ctx.setLineDash([4 * dpr, 3 * dpr]);
-      ctx.beginPath();
-      ctx.arc(tf.toScreenX(q.x), tf.toScreenY(q.y), r * tf.scale, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = '#009ee3';
-      ctx.font = 11 * dpr + 'px sans-serif';
-      ctx.fillText(`R ${r} mm`, tf.toScreenX(q.x) + r * tf.scale + 6 * dpr, tf.toScreenY(q.y));
-      ctx.restore();
+      const r = parseOptionalPositive('vector-circle-radius');
+      if (r !== null) {
+        const q = vectorPointer;
+        ctx.save();
+        ctx.strokeStyle = '#009ee3';
+        ctx.lineWidth = 1.5 * dpr;
+        ctx.setLineDash([4 * dpr, 3 * dpr]);
+        ctx.beginPath();
+        ctx.arc(tf.toScreenX(q.x), tf.toScreenY(q.y), r * tf.scale, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#009ee3';
+        ctx.font = 11 * dpr + 'px sans-serif';
+        ctx.fillText(`R ${r} mm`, tf.toScreenX(q.x) + r * tf.scale + 6 * dpr, tf.toScreenY(q.y));
+        ctx.restore();
+      }
       return;
     }
 
@@ -5919,13 +7492,12 @@
     // 6. Line draft or Circle drag
     if (!vectorDraft?.point) return;
     const p = vectorDraft.point;
-    let q = vectorPointer;
+    const isTypingLineLen = document.activeElement?.id === 'vector-line-len' || document.activeElement?.id === 'vector-line-angle';
+    let q = (vectorTool === 'line' && isTypingLineLen && vectorDraft.aimPoint) ? vectorDraft.aimPoint : vectorPointer;
     if (vectorTool === 'line') {
-      const fixedLen = Number(document.getElementById('vector-line-len')?.value);
-      if (fixedLen > 0) {
-        const ang = Math.atan2(q.y - p.y, q.x - p.x);
-        q = { x: p.x + Math.cos(ang) * fixedLen, y: p.y + Math.sin(ang) * fixedLen };
-      }
+      const fixedLen = parseOptionalPositive('vector-line-len') || 0;
+      const fixedAngle = parseOptionalFinite('vector-line-angle');
+      q = computeLineEndPoint(p, q, fixedLen, fixedAngle);
     }
     ctx.save();
     ctx.strokeStyle = document.getElementById('vector-kind').value === 'fold' ? '#e5007d' : '#009ee3';
@@ -5938,7 +7510,12 @@
     ctx.setLineDash([]);
     ctx.fillStyle = ctx.strokeStyle;
     ctx.font = 12 * dpr + 'px sans-serif';
-    ctx.fillText((vectorTool === 'circle' ? 'R ' : '') + Math.hypot(q.x - p.x, q.y - p.y).toFixed(2) + ' mm', tf.toScreenX(q.x) + 8 * dpr, tf.toScreenY(q.y) - 8 * dpr);
+    const distMm = Math.hypot(q.x - p.x, q.y - p.y);
+    const degLive = ((Math.atan2(-(q.y - p.y), q.x - p.x) * 180 / Math.PI) + 360) % 360;
+    const draftLabel = vectorTool === 'circle'
+      ? `R ${distMm.toFixed(2)} mm`
+      : `${distMm.toFixed(2)} mm · ${degLive.toFixed(1)}°`;
+    ctx.fillText(draftLabel, tf.toScreenX(q.x) + 8 * dpr, tf.toScreenY(q.y) - 8 * dpr);
     ctx.restore();
   }
   function displayVectorModel(model) {
@@ -5953,11 +7530,30 @@
     if (typeof updateB1RetranqueosUI === 'function') updateB1RetranqueosUI(model);
   }
   function commitVectorEdit(model) {
+    // Si hay un color activo distinto de los estándar (azul corte / magenta hendido), aplicarlo a los trazos recién creados
+    const normActive = String(activeStrokeColor || '#009ee3').toLowerCase();
+    if (normActive !== '#009ee3' && normActive !== '#e5007d') {
+      const prevCutLen = state.dieline?.cutSegments?.length || 0;
+      const prevFoldLen = state.dieline?.foldSegments?.length || 0;
+      for (let i = prevCutLen; i < (model.cutSegments?.length || 0); i++) {
+        if (!model.cutSegments[i].strokeColor) model.cutSegments[i].strokeColor = normActive;
+      }
+      for (let i = prevFoldLen; i < (model.foldSegments?.length || 0); i++) {
+        if (!model.foldSegments[i].strokeColor) model.foldSegments[i].strokeColor = normActive;
+      }
+    }
     const preservedFoldOrder = state.dieline?.foldOrder ? JSON.parse(JSON.stringify(state.dieline.foldOrder)) : null;
+    const preservedViewportBounds = state.dieline?.viewportBounds ? JSON.parse(JSON.stringify(state.dieline.viewportBounds)) : null;
+    const wasNewBlankFile = Boolean(state.dieline?.isNewBlankFile);
+    if (wasNewBlankFile) model.isNewBlankFile = true;
+    if (preservedViewportBounds) model.viewportBounds = preservedViewportBounds;
     model=VectorCAD.rebuild(model,DielineEngine);
     if (preservedFoldOrder) model.foldOrder = preservedFoldOrder;
+    if (wasNewBlankFile) model.isNewBlankFile = true;
+    if (preservedViewportBounds) model.viewportBounds = preservedViewportBounds;
     recordUndoState();
     displayVectorModel(model);
+    markModelModified();
     vectorMessage(model.vectorWarning||'Cambio aplicado. Exporta o guarda en la biblioteca.');
   }
   function updateB1RetranqueosUI(model = state.dieline) {
@@ -6062,7 +7658,6 @@
     if (controls) controls.hidden = false;
     const toggle = on => {
       vectorEditing = on;
-      if(!on)cancelVectorShape();
       if (controls) controls.hidden = false;
       const toggleBtn = document.getElementById('vector-toggle');
       if (toggleBtn?.setAttribute) toggleBtn.setAttribute('aria-expanded', String(on));
@@ -6084,7 +7679,7 @@
     if (toggleBtnEl) toggleBtnEl.onclick = () => toggle(!vectorEditing);
     const closeBtnEl = document.getElementById('vector-close');
     if (closeBtnEl) closeBtnEl.onclick = () => toggle(false);
-    for(const tool of ['select','dimension','line','rectangle','parallel','circle','handle','extend','trim','chamfer','fillet','scale','erase','erase-partial']) {
+    for(const tool of ['select','move','dimension','line','pen','rect','circle','handle','fill','stroke','guide','parallel','mirror','group','smart-trim','extend','trim','chamfer','fillet','scale','erase','erase-partial']) {
       const btn = document.getElementById('vector-tool-'+tool);
       if (btn) btn.onclick = () => {
         if (!vectorEditing) toggle(true);
@@ -6092,20 +7687,477 @@
       };
     }
 
-    const rectangleDialog=document.getElementById('rectangle-dialog');
-    const rectangleForm=document.getElementById('rectangle-form');
-    if(rectangleForm)rectangleForm.onsubmit=e=>{
-      e.preventDefault();if(!rectangleAnchor)return;
-      const x=Number(document.getElementById('rectangle-x').value),y=Number(document.getElementById('rectangle-y').value);
-      try{
-        if(!Number.isFinite(x)||!Number.isFinite(y)||x<0.05||y<0.05)throw Error('Introduce X e Y mayores o iguales a 0,05 mm.');
-        createVectorRectangle(rectangleAnchor,{x:rectangleAnchor.x+x,y:rectangleAnchor.y+y},rectangleAnchor.kind);
-        rectangleAnchor=null;rectangleDialog.close();
-      }catch(error){document.getElementById('rectangle-error').textContent=error.message;}
+    // Paleta rápida de 6 colores (a la derecha de Corte/Hendido) y colores en opciones de Seleccionar
+    const applyColorToCurrentSelection = (hex) => {
+      if (!state.dieline) return false;
+      const items = getSelectedItemsForGroup();
+      if (!items.length) return false;
+      const next = VectorCAD.setSegmentsColor(state.dieline, items, hex);
+      commitVectorEdit(next);
+      vectorMessage(`Color aplicado (${hex}) a ${items.length} trazo(s).`);
+      return true;
     };
-    const rectangleCancel=document.getElementById('rectangle-cancel');
-    if(rectangleCancel)rectangleCancel.onclick=()=>{cancelVectorShape();render2FDieline();};
-    if(rectangleDialog)rectangleDialog.oncancel=()=>{rectangleAnchor=null;vectorDraft=null;vectorGesture=null;};
+    const setActiveStrokeColor = (hex, alsoApplySelection = false) => {
+      const norm = String(hex || '#009ee3').toLowerCase();
+      activeStrokeColor = norm;
+      const kindSel = document.getElementById('vector-kind');
+      if (kindSel) kindSel.value = norm === '#e5007d' ? 'fold' : 'cut';
+      if (typeof document.querySelectorAll === 'function') {
+        document.querySelectorAll('.canvas-color-dot').forEach(dot => {
+          dot.classList.toggle('active', String(dot.dataset?.paletteColor || '').toLowerCase() === norm);
+        });
+      }
+      if (alsoApplySelection) applyColorToCurrentSelection(norm);
+      render2FDieline();
+    };
+    if (typeof document.querySelectorAll === 'function') {
+      document.querySelectorAll('.canvas-color-dot').forEach(dot => {
+        dot.onclick = () => setActiveStrokeColor(dot.dataset.paletteColor, true);
+      });
+      document.querySelectorAll('.vector-select-color-swatch').forEach(sw => {
+        sw.onclick = () => {
+          const col = sw.dataset.selectColor;
+          const picker = document.getElementById('vector-select-color-picker');
+          if (picker && col) picker.value = col;
+          setActiveStrokeColor(col, true);
+        };
+      });
+    }
+    const btnMirrorV = document.getElementById('vector-btn-mirror-v');
+    const btnMirrorH = document.getElementById('vector-btn-mirror-h');
+    const setMirrorAxisOrient = (orient) => {
+      mirrorAxisOrientation = orient === 'h' ? 'h' : 'v';
+      btnMirrorV?.classList?.toggle('active', mirrorAxisOrientation === 'v');
+      btnMirrorH?.classList?.toggle('active', mirrorAxisOrientation === 'h');
+      render2FDieline();
+    };
+    if (btnMirrorV) btnMirrorV.onclick = () => setMirrorAxisOrient('v');
+    if (btnMirrorH) btnMirrorH.onclick = () => setMirrorAxisOrient('h');
+
+    const toggleSelectSameColor = (forceState = null) => {
+      selectSameColor = forceState === null ? !selectSameColor : Boolean(forceState);
+      const chk = document.getElementById('vector-select-same-color');
+      if (chk) chk.checked = selectSameColor;
+      if (selectSameColor && state.dieline && vectorSelection?.type === 'line') {
+        const seg = VectorCAD.get(state.dieline, vectorSelection);
+        if (seg) {
+          const matching = findSegmentsByColor(state.dieline, getSegmentEffectiveColor(seg, vectorSelection.kind));
+          if (matching.length > 0) {
+            vectorSelection = buildMultiSelectionFromItems(matching);
+          }
+        }
+      }
+      vectorRefreshControls();
+      vectorMessage(selectSameColor
+        ? 'Mismo color de trazo activado: selecciona trazos del mismo color.'
+        : 'Mismo color de trazo desactivado.');
+    };
+    const sameColorChkEl = document.getElementById('vector-select-same-color');
+    if (sameColorChkEl) {
+      sameColorChkEl.onchange = () => toggleSelectSameColor(sameColorChkEl.checked);
+    }
+
+    const selectColorPicker = document.getElementById('vector-select-color-picker');
+    if (selectColorPicker) {
+      selectColorPicker.oninput = () => setActiveStrokeColor(selectColorPicker.value, true);
+    }
+
+    // Herramienta Trazo (color personalizado de trazos)
+    const strokeColorInp = document.getElementById('vector-stroke-color');
+    const syncStrokeSwatchActive = (hex) => {
+      if (typeof document.querySelectorAll !== 'function') return;
+      document.querySelectorAll('.vector-stroke-swatch').forEach(sw => {
+        sw.classList.toggle('active', String(sw.dataset.strokeColor || '').toLowerCase() === String(hex || '').toLowerCase());
+      });
+    };
+    if (strokeColorInp) {
+      strokeColorInp.oninput = () => {
+        syncStrokeSwatchActive(strokeColorInp.value);
+        render2FDieline();
+      };
+    }
+    if (typeof document.querySelectorAll === 'function') {
+      document.querySelectorAll('.vector-stroke-swatch').forEach(sw => {
+        sw.onclick = () => {
+          const col = sw.dataset.strokeColor;
+          if (strokeColorInp && col) strokeColorInp.value = col;
+          syncStrokeSwatchActive(col);
+          render2FDieline();
+        };
+      });
+    }
+    const btnStrokeReset = document.getElementById('vector-btn-stroke-reset');
+    if (btnStrokeReset) {
+      btnStrokeReset.onclick = () => {
+        if (!state.dieline) return;
+        const next = VectorCAD.clearStrokeColors(state.dieline);
+        commitVectorEdit(next);
+        vectorMessage('Colores de trazo restaurados al original.');
+      };
+    }
+
+    // Herramienta Grupo (Ctrl+G agrupar, Ctrl+Shift+G desagrupar)
+    const getSelectedItemsForGroup = () => {
+      if (vectorSelection?.type === 'multi' && vectorSelection.items?.length) return vectorSelection.items;
+      if (vectorSelection?.type === 'line') return [{ kind: vectorSelection.kind || 'cut', index: vectorSelection.index }];
+      return [];
+    };
+    const applyGroupSelection = () => {
+      if (!state.dieline) return;
+      const items = getSelectedItemsForGroup();
+      try {
+        const res = VectorCAD.groupSegments(state.dieline, items);
+        commitVectorEdit(res.model);
+        vectorMessage(`${items.length} trazos agrupados (Ctrl+G).`);
+      } catch (err) {
+        vectorMessage(err.message || String(err));
+      }
+    };
+    const applyUngroupSelection = () => {
+      if (!state.dieline) return;
+      const items = getSelectedItemsForGroup();
+      try {
+        const res = VectorCAD.ungroupSegments(state.dieline, items);
+        commitVectorEdit(res.model);
+        vectorMessage('Grupo desagrupado (Ctrl+Shift+G).');
+      } catch (err) {
+        vectorMessage(err.message || String(err));
+      }
+    };
+    const btnGroup = document.getElementById('vector-btn-group');
+    if (btnGroup) btnGroup.onclick = applyGroupSelection;
+    const btnUngroup = document.getElementById('vector-btn-ungroup');
+    if (btnUngroup) btnUngroup.onclick = applyUngroupSelection;
+
+    const toggleMoveCopyRepeat = (forceState = null) => {
+      const distInp = document.getElementById('vector-move-dist');
+      const isCurrentlyOn = moveCopyRepeatDist !== null && moveCopyRepeatDist > 0;
+      const nextOn = forceState === null ? !isCurrentlyOn : Boolean(forceState);
+      if (!nextOn) {
+        moveCopyRepeatDist = null;
+        updateMoveLockedUI();
+        render2FDieline();
+        vectorMessage('Copiar y repetir distancia desactivado en Mover.');
+        return;
+      }
+      const typed = parseOptionalPositive('vector-move-dist');
+      let liveDist = 0;
+      if (vectorDraft?.moveRef) {
+        const cur = vectorDraft.lastCursor || vectorPointer || lastCanvas2DMouse;
+        const { dx, dy } = computeMoveDelta(vectorDraft.origin, cur, typed, moveShiftHeld);
+        liveDist = Math.hypot(dx, dy);
+      }
+      const dist = typed || (liveDist >= 0.1 ? +liveDist.toFixed(2) : null) || lastMoveDist;
+      if (!dist || !(dist > 0)) {
+        updateMoveLockedUI();
+        vectorMessage('Mueve el ratón o escribe una distancia para copiar y repetir (Ctrl+Shift+S).');
+        return;
+      }
+      lastMoveDist = +dist.toFixed(2);
+      moveCopyRepeatDist = lastMoveDist;
+      if (distInp) distInp.value = String(moveCopyRepeatDist);
+      updateMoveLockedUI();
+      if (vectorDraft?.moveRef) {
+        applyActiveMove(null, true, moveShiftHeld);
+      } else {
+        if (document.activeElement === distInp && typeof distInp.blur === 'function') distInp.blur();
+        render2FDieline();
+        vectorMessage(`Copiar y repetir activado (${moveCopyRepeatDist} mm). Pulsa G o haz clic en un vector para copiar.`);
+      }
+    };
+
+    const moveCopyChk = document.getElementById('vector-move-copy-repeat');
+    if (moveCopyChk) {
+      moveCopyChk.onchange = () => toggleMoveCopyRepeat(moveCopyChk.checked);
+    }
+
+    const moveDistInp = document.getElementById('vector-move-dist');
+    if (moveDistInp) {
+      moveDistInp.oninput = () => {
+        if (moveCopyRepeatDist !== null) {
+          const v = parseOptionalPositive('vector-move-dist');
+          if (v) { moveCopyRepeatDist = v; lastMoveDist = v; updateMoveLockedUI(); }
+        }
+        render2FDieline();
+      };
+      moveDistInp.onkeydown = (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          applyActiveMove();
+        }
+      };
+    }
+    const btnApplyMove = document.getElementById('vector-btn-apply-move');
+    if (btnApplyMove) btnApplyMove.onclick = () => applyActiveMove();
+
+    const finishActivePenPath = (closeShape = false) => {
+      if (vectorDraft?.penPath) {
+        const path = vectorDraft.penPath;
+        if (closeShape && path.nodes.length >= 3) path.closed = true;
+        vectorDraft = null;
+        penDrag = null;
+        if (path.nodes.length >= 2) {
+          commitPenPath(path);
+          vectorMessage(path.closed
+            ? 'Figura Bézier cerrada. Arrastra sus manejadores para ajustarla.'
+            : 'Trazo Bézier terminado. Arrastra sus manejadores para ajustarlo.');
+        } else {
+          render2FDieline();
+        }
+      }
+    };
+    const btnPenFinish = document.getElementById('vector-btn-pen-finish');
+    if (btnPenFinish) btnPenFinish.onclick = () => finishActivePenPath(false);
+    const btnPenClose = document.getElementById('vector-btn-pen-close');
+    if (btnPenClose) btnPenClose.onclick = () => finishActivePenPath(true);
+
+    // Herramienta Fill: selector de color, muestras rápidas y borrar rellenos
+    const fillColorInp = document.getElementById('vector-fill-color');
+    const syncFillSwatchActive = (hex) => {
+      if (typeof document.querySelectorAll !== 'function') return;
+      document.querySelectorAll('.vector-fill-swatch').forEach(sw => {
+        sw.classList.toggle('active', String(sw.dataset.fillColor || '').toLowerCase() === String(hex || '').toLowerCase());
+      });
+    };
+    if (fillColorInp) {
+      fillColorInp.oninput = () => {
+        syncFillSwatchActive(fillColorInp.value);
+        render2FDieline();
+      };
+    }
+    if (typeof document.querySelectorAll === 'function') {
+      document.querySelectorAll('.vector-fill-swatch').forEach(sw => {
+        sw.onclick = () => {
+          const col = sw.dataset.fillColor;
+          if (fillColorInp && col) fillColorInp.value = col;
+          syncFillSwatchActive(col);
+          render2FDieline();
+        };
+      });
+    }
+    const btnFillClear = document.getElementById('vector-btn-fill-clear');
+    if (btnFillClear) {
+      btnFillClear.onclick = () => {
+        if (!state.dieline?.regionFills?.length) {
+          vectorMessage('No hay rellenos que borrar.');
+          return;
+        }
+        recordUndoState();
+        state.dieline.regionFills = [];
+        markModelModified();
+        render2FDieline();
+        vectorMessage('Todos los rellenos eliminados.');
+      };
+    }
+
+    const releaseActiveToolWithEsc = () => {
+      if (vectorDraft?.penPath && vectorDraft.penPath.nodes.length >= 2) {
+        commitPenPath(vectorDraft.penPath);
+      }
+      vectorDraft = null;
+      penDrag = null;
+      vectorSelection = null;
+      lastSelectedAnchor = null;
+      boxSelect = null;
+      boxSelectCandidate = null;
+      resetVectorToolInputs();
+      if (document.activeElement && typeof document.activeElement.blur === 'function') {
+        document.activeElement.blur();
+      }
+      setVectorTool('select');
+      vectorMessage('Herramienta soltada y opciones restablecidas. Seleccionar activo.');
+    };
+
+    const btnModalEsc = document.getElementById('vector-modal-esc');
+    if (btnModalEsc) btnModalEsc.onclick = releaseActiveToolWithEsc;
+
+    // Sincronizar medida de Chaflán/Radio entre la barra inferior y el campo interno
+    const cornerValInp = document.getElementById('vector-corner-value');
+    const mainValInp = document.getElementById('vector-value');
+    if (cornerValInp && mainValInp) {
+      cornerValInp.oninput = () => { mainValInp.value = cornerValInp.value; };
+      mainValInp.oninput = () => { cornerValInp.value = mainValInp.value; };
+    }
+
+    // Herramienta Paralelo: aplicar distancia y alternar Repetir distancia (Ctrl+Shift+S o checkbox)
+    const applyParallelFromInput = () => {
+      if (!state.dieline) return;
+      const distInp = document.getElementById('vector-parallel-dist');
+      const typed = parseOptionalPositive('vector-parallel-dist');
+      const dist = typed || parallelLockedDist || lastParallelDist;
+      if (!dist || !(dist > 0)) {
+        vectorMessage('Introduce una distancia positiva en milímetros.');
+        return;
+      }
+      lastParallelDist = +dist.toFixed(2);
+      if (parallelLockedDist !== null) {
+        parallelLockedDist = lastParallelDist;
+        updateParallelLockedUI();
+      }
+      if (vectorDraft?.parallelRef) {
+        const targetPt = vectorDraft.sidePoint || vectorPointer || lastCanvas2DMouse;
+        try {
+          const res = VectorCAD.addParallelEntity(state.dieline, vectorDraft.parallelRef, targetPt, dist);
+          vectorDraft = null;
+          vectorSelection = null;
+          if (distInp && parallelLockedDist === null) distInp.value = '';
+          if (document.activeElement === distInp && typeof distInp.blur === 'function') distInp.blur();
+          if (res.entityType === 'guide') {
+            recordUndoState();
+            state.dieline = res.model;
+            markModelModified();
+            vectorRefreshControls();
+          } else {
+            commitVectorEdit(res.model);
+          }
+          const typeLabel = res.entityType === 'circle' ? 'Círculo' : (res.entityType === 'segment' ? 'Línea' : 'Guía');
+          vectorMessage(`${typeLabel} paralelo creado a ${lastParallelDist} mm. Ctrl+Shift+S para activar/desactivar Repetir distancia.`);
+        } catch (err) {
+          vectorMessage(err.message || String(err));
+        }
+      } else {
+        vectorMessage('Haz 1er clic sobre un vector (línea, círculo o guía) para hacer el paralelo.');
+      }
+    };
+
+    const toggleParallelRepeat = (forceState = null) => {
+      const distInp = document.getElementById('vector-parallel-dist');
+      const isCurrentlyOn = parallelLockedDist !== null && parallelLockedDist > 0;
+      const nextOn = forceState === null ? !isCurrentlyOn : Boolean(forceState);
+      if (!nextOn) {
+        parallelLockedDist = null;
+        updateParallelLockedUI();
+        render2FDieline();
+        vectorMessage('Repetir distancia desactivado.');
+        return;
+      }
+      const typed = parseOptionalPositive('vector-parallel-dist');
+      const liveDist = vectorDraft?.parallelRef
+        ? VectorCAD.parallelDistanceToPoint(vectorDraft.parallelRef, vectorDraft.sidePoint || vectorPointer || lastCanvas2DMouse)
+        : 0;
+      const dist = typed || lastParallelDist || (liveDist >= 0.1 ? +liveDist.toFixed(2) : null);
+      if (!dist || !(dist > 0)) {
+        updateParallelLockedUI();
+        vectorMessage('Haz un paralelo o escribe una distancia primero para activar Repetir distancia.');
+        return;
+      }
+      lastParallelDist = +dist.toFixed(2);
+      parallelLockedDist = lastParallelDist;
+      if (distInp) distInp.value = String(parallelLockedDist);
+      updateParallelLockedUI();
+      if (vectorDraft?.parallelRef) {
+        applyParallelFromInput();
+      } else {
+        if (document.activeElement === distInp && typeof distInp.blur === 'function') distInp.blur();
+        render2FDieline();
+        vectorMessage(`Repetir distancia activado (${parallelLockedDist} mm). Haz clic junto a cualquier vector para repetir.`);
+      }
+    };
+
+    const parallelRepeatChk = document.getElementById('vector-parallel-repeat');
+    if (parallelRepeatChk) {
+      parallelRepeatChk.onchange = () => toggleParallelRepeat(parallelRepeatChk.checked);
+    }
+
+    const parallelDistInp = document.getElementById('vector-parallel-dist');
+    if (parallelDistInp) {
+      parallelDistInp.oninput = () => {
+        if (parallelLockedDist !== null) {
+          const v = parseOptionalPositive('vector-parallel-dist');
+          if (v) { parallelLockedDist = v; lastParallelDist = v; updateParallelLockedUI(); }
+        }
+        render2FDieline();
+      };
+      parallelDistInp.onkeydown = (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          applyParallelFromInput();
+        }
+      };
+    }
+    const btnApplyParallel = document.getElementById('vector-btn-apply-parallel');
+    if (btnApplyParallel) btnApplyParallel.onclick = () => applyParallelFromInput();
+
+    // Herramienta Guía infinita (Horizontal / Vertical / Ángulo + borrar guías)
+    const setGuideOrientation = (orient) => {
+      guideOrientation = orient === 'v' ? 'v' : 'h';
+      const angInp = document.getElementById('vector-guide-angle');
+      if (angInp) angInp.value = '';
+      document.getElementById('vector-btn-guide-h')?.classList.toggle('active', guideOrientation === 'h');
+      document.getElementById('vector-btn-guide-v')?.classList.toggle('active', guideOrientation === 'v');
+      render2FDieline();
+    };
+    const btnGuideH = document.getElementById('vector-btn-guide-h');
+    if (btnGuideH) btnGuideH.onclick = () => setGuideOrientation('h');
+    const btnGuideV = document.getElementById('vector-btn-guide-v');
+    if (btnGuideV) btnGuideV.onclick = () => setGuideOrientation('v');
+    const guideAngleInp = document.getElementById('vector-guide-angle');
+    if (guideAngleInp) guideAngleInp.oninput = () => {
+      const hasAngle = parseOptionalFinite('vector-guide-angle') !== null;
+      document.getElementById('vector-btn-guide-h')?.classList.toggle('active', !hasAngle && guideOrientation === 'h');
+      document.getElementById('vector-btn-guide-v')?.classList.toggle('active', !hasAngle && guideOrientation === 'v');
+      render2FDieline();
+    };
+    const commitDraftLineFromInput = () => {
+      if (!state.dieline || vectorTool !== 'line' || !vectorDraft?.point) return false;
+      const fixedLen = parseOptionalPositive('vector-line-len') || 0;
+      const fixedAngle = parseOptionalFinite('vector-line-angle');
+      const aimPt = vectorDraft.aimPoint || vectorPointer || lastCanvas2DMouse;
+      if (!aimPt || !(fixedLen > 0 || fixedAngle !== null)) return false;
+      const kind = document.getElementById('vector-kind')?.value === 'fold' ? 'fold' : 'cut';
+      const startP = vectorDraft.point;
+      const endP = computeLineEndPoint(startP, aimPt, fixedLen, fixedAngle);
+      try {
+        const segLen = Math.hypot(endP.x - startP.x, endP.y - startP.y);
+        const model = VectorCAD.addLine(state.dieline, startP, endP, kind);
+        vectorDraft = { point: { x: endP.x, y: endP.y } };
+        vectorPointer = { x: endP.x, y: endP.y };
+        vectorSelection = null;
+        const lInp = document.getElementById('vector-line-len');
+        const aInp = document.getElementById('vector-line-angle');
+        if (lInp) { lInp.value = ''; if (document.activeElement === lInp) lInp.blur?.(); }
+        if (aInp) { aInp.value = ''; if (document.activeElement === aInp) aInp.blur?.(); }
+        commitVectorEdit(model);
+        vectorMessage(`Línea de ${segLen.toFixed(1)} mm trazada. Mueve el ratón para continuar o Esc para terminar.`);
+        return true;
+      } catch (err) {
+        vectorMessage(err.message || String(err));
+        return false;
+      }
+    };
+    const lineLenInp = document.getElementById('vector-line-len');
+    if (lineLenInp) {
+      lineLenInp.oninput = () => render2FDieline();
+      lineLenInp.onkeydown = (e) => {
+        if (e.key === 'Enter' && vectorDraft?.point) {
+          e.preventDefault();
+          commitDraftLineFromInput();
+        }
+      };
+    }
+    const lineAngleInp = document.getElementById('vector-line-angle');
+    if (lineAngleInp) {
+      lineAngleInp.oninput = () => render2FDieline();
+      lineAngleInp.onkeydown = (e) => {
+        if (e.key === 'Enter' && vectorDraft?.point) {
+          e.preventDefault();
+          commitDraftLineFromInput();
+        }
+      };
+    }
+    const btnClearGuides = document.getElementById('vector-btn-clear-guides');
+    if (btnClearGuides) btnClearGuides.onclick = () => {
+      if (!state.dieline?.guides?.length) {
+        vectorMessage('No hay guías que borrar.');
+        return;
+      }
+      recordUndoState();
+      state.dieline = VectorCAD.clearGuides(state.dieline);
+      if (vectorSelection?.type === 'guide') vectorSelection = null;
+      markModelModified();
+      vectorRefreshControls();
+      vectorMessage('Todas las guías eliminadas.');
+    };
 
     // Herramienta Escalar: origen por defecto (centro del diseño) + factor de multiplicación
     const btnScaleReset = document.getElementById('vector-btn-scale-reset-origin');
@@ -6163,17 +8215,27 @@
 
     const circRad = document.getElementById('vector-circle-radius');
     if (circRad) circRad.oninput = e => {
-      const r = Number(e.target.value) || 0;
+      const raw = String(e.target.value ?? '').trim().replace(',', '.');
       const diam = document.getElementById('vector-circle-diam');
-      if (diam) diam.value = (r * 2).toFixed(1);
+      if (!raw) {
+        if (diam) diam.value = '';
+      } else {
+        const r = Number(raw);
+        if (diam && Number.isFinite(r) && r > 0) diam.value = (r * 2).toFixed(1);
+      }
       render2FDieline();
     };
 
     const circDiam = document.getElementById('vector-circle-diam');
     if (circDiam) circDiam.oninput = e => {
-      const d = Number(e.target.value) || 0;
+      const raw = String(e.target.value ?? '').trim().replace(',', '.');
       const rad = document.getElementById('vector-circle-radius');
-      if (rad) rad.value = (d / 2).toFixed(1);
+      if (!raw) {
+        if (rad) rad.value = '';
+      } else {
+        const d = Number(raw);
+        if (rad && Number.isFinite(d) && d > 0) rad.value = (d / 2).toFixed(1);
+      }
       render2FDieline();
     };
 
@@ -6316,6 +8378,12 @@
         vectorSelection = null;
         persistDimensionAnchors();
         vectorMessage('Cota eliminada.');
+      } else if (vectorSelection.type === 'guide' && vectorSelection.id) {
+        recordUndoState();
+        state.dieline = VectorCAD.deleteGuide(state.dieline, vectorSelection.id);
+        vectorSelection = null;
+        markModelModified();
+        vectorMessage('Guía eliminada.');
       } else if (vectorSelection.type === 'line' || vectorSelection.kind) {
         try {
           const model = VectorCAD.erase(state.dieline, vectorSelection);
@@ -6409,44 +8477,233 @@
     }
 
     window.addEventListener('keydown', e => {
-      const target=e.target;
-      const isTyping=target&&(target.isContentEditable||['INPUT','TEXTAREA','SELECT'].includes(target.tagName));
-      if(vectorEditing&&!isTyping&&!rectangleDialog?.open&&(e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==='s'){
-        e.preventDefault();if(!e.repeat){try{repeatParallel();}catch(error){vectorToolHint(error.message);}}return;
+      const activeTag = document.activeElement ? document.activeElement.tagName : '';
+      const isTypingInInput = activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT';
+
+      if (e.key === 'Enter' && vectorEditing && vectorTool === 'pen' && vectorDraft?.penPath && !isTypingInInput) {
+        e.preventDefault();
+        finishActivePenPath(false);
+        return;
       }
-      if (e.key === 'Escape' && vectorEditing) {
-        cancelVectorShape();
-        vectorDraft = null; vectorSelection = null; boxSelect = null; boxSelectCandidate = null;
-        vectorMessage('Operación cancelada.');
-        vectorRefreshControls();
+
+      if (e.key === 'Escape') {
+        if (vectorEditing || vectorTool !== 'select' || vectorDraft || vectorSelection) {
+          releaseActiveToolWithEsc();
+        }
+        return;
       }
+
+      if (e.key === 'Shift' && vectorEditing && vectorTool === 'move' && vectorDraft?.moveRef) {
+        moveShiftHeld = true;
+        render2FDieline();
+      }
+
+      // Ctrl + G: agrupar selección; Ctrl + Shift + G: desagrupar
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'g' || e.key === 'G') && !isTypingInInput) {
+        e.preventDefault();
+        if (e.shiftKey) applyUngroupSelection();
+        else applyGroupSelection();
+        return;
+      }
+
+      // Ctrl + Shift + S: en Paralelo activa/desactiva Repetir distancia; en Mover copia y fija la distancia para repetir
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 's' || e.key === 'S')) {
+        if (vectorEditing && vectorTool === 'parallel') {
+          e.preventDefault();
+          toggleParallelRepeat();
+          return;
+        }
+        if (vectorEditing && vectorTool === 'move') {
+          e.preventDefault();
+          toggleMoveCopyRepeat();
+          return;
+        }
+      }
+
+      // Barra espaciadora:
+      // - En Guía: alterna Horizontal / Vertical
+      // - Con cualquier otra herramienta activa: suelta la herramienta (igual que Esc)
+      // - Sin herramienta activa (Seleccionar): recupera la última herramienta utilizada
+      if ((e.key === ' ' || e.code === 'Space') && !isTypingInInput) {
+        if (vectorEditing && vectorTool === 'guide') {
+          e.preventDefault();
+          setGuideOrientation(guideOrientation === 'h' ? 'v' : 'h');
+          vectorMessage(`Guía cambiada a ${guideOrientation === 'h' ? 'Horizontal' : 'Vertical'}.`);
+          return;
+        }
+        if (vectorEditing && vectorTool !== 'select') {
+          e.preventDefault();
+          releaseActiveToolWithEsc();
+          return;
+        }
+        if (lastUsedVectorTool && state.dieline) {
+          e.preventDefault();
+          if (!vectorEditing) toggle(true);
+          setVectorTool(lastUsedVectorTool);
+          vectorMessage(`Herramienta anterior recuperada (${lastUsedVectorTool}).`);
+          return;
+        }
+      }
+
+      // En Línea tras el 1er clic: teclear directamente una cifra escribe en Longitud (mm) manteniendo la dirección y ángulo del ratón
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && vectorEditing && vectorTool === 'line' && vectorDraft?.point && !isTypingInInput) {
+        if (/^[0-9.,]$/.test(e.key)) {
+          e.preventDefault();
+          const pt = vectorPointer || lastCanvas2DMouse;
+          if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+            vectorDraft.aimPoint = { x: pt.x, y: pt.y };
+          }
+          const lenInp = document.getElementById('vector-line-len');
+          if (lenInp) {
+            lenInp.value = e.key === ',' ? '.' : e.key;
+            lenInp.focus();
+            if (typeof lenInp.setSelectionRange === 'function') {
+              lenInp.setSelectionRange(lenInp.value.length, lenInp.value.length);
+            }
+          }
+          render2FDieline();
+          return;
+        }
+      }
+
+      // En Paralelo tras el 1er clic: teclear directamente un número escribe en Distancia (mm) sin pulsar Espacio
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && vectorEditing && vectorTool === 'parallel' && vectorDraft?.parallelRef && !isTypingInInput) {
+        if (/^[0-9.,]$/.test(e.key)) {
+          e.preventDefault();
+          const pt = vectorPointer || lastCanvas2DMouse;
+          if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+            vectorDraft.sidePoint = { x: pt.x, y: pt.y };
+          }
+          const distInp = document.getElementById('vector-parallel-dist');
+          if (distInp) {
+            distInp.value = e.key === ',' ? '.' : e.key;
+            distInp.focus();
+            if (typeof distInp.setSelectionRange === 'function') {
+              distInp.setSelectionRange(distInp.value.length, distInp.value.length);
+            }
+          }
+          render2FDieline();
+          return;
+        }
+      }
+
+      // En Mover tras agarrar un vector: teclear directamente una cifra escribe en Distancia (mm) para movimiento ortogonal
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && vectorEditing && vectorTool === 'move' && vectorDraft?.moveRef && !isTypingInInput) {
+        if (/^[0-9.,]$/.test(e.key)) {
+          e.preventDefault();
+          const pt = vectorPointer || lastCanvas2DMouse;
+          if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+            vectorDraft.lastCursor = { x: pt.x, y: pt.y };
+          }
+          const distInp = document.getElementById('vector-move-dist');
+          if (distInp) {
+            distInp.value = e.key === ',' ? '.' : e.key;
+            distInp.focus();
+            if (typeof distInp.setSelectionRange === 'function') {
+              distInp.setSelectionRange(distInp.value.length, distInp.value.length);
+            }
+          }
+          render2FDieline();
+          return;
+        }
+      }
+
+      // Tecla G: activa herramienta Mover y agarra inmediatamente el vector más cercano cuando el cursor está sobre el canvas
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'g' || e.key === 'G') && !isTypingInInput) {
+        if (lastCanvas2DMouse.over && state.dieline) {
+          e.preventDefault();
+          if (!vectorEditing) toggle(true);
+          setVectorTool('move');
+          startMoveAtPoint({ x: lastCanvas2DMouse.x, y: lastCanvas2DMouse.y });
+          return;
+        }
+      }
+
+      // Tecla T: herramienta Trim (borra vector más cercano o solo el tramo entre cruces más próximo al cursor)
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 't' || e.key === 'T') && !isTypingInInput) {
+        if (lastCanvas2DMouse.over && state.dieline) {
+          e.preventDefault();
+          if (!vectorEditing) toggle(true);
+          setVectorTool('smart-trim');
+          applyCutSpanAtPoint({ x: lastCanvas2DMouse.x, y: lastCanvas2DMouse.y });
+          return;
+        }
+      }
+
+      // Tecla R: convierte el vector más cercano (o toda la selección/grupo activo) a magenta/rojo (#e5007d)
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'r' || e.key === 'R') && !isTypingInInput) {
+        if (lastCanvas2DMouse.over && state.dieline) {
+          e.preventDefault();
+          const selItems = getSelectedItemsForGroup();
+          if (selItems.length > 0) {
+            const next = VectorCAD.setSegmentsColor(state.dieline, selItems, '#e5007d');
+            commitVectorEdit(next);
+            vectorMessage(`Tecla R: ${selItems.length} vector(es) cambiados a magenta/rojo.`);
+            return;
+          }
+          const hit = VectorCAD.hit(state.dieline, lastCanvas2DMouse, Infinity);
+          if (hit) {
+            const next = VectorCAD.setStrokeColor(state.dieline, hit, '#e5007d');
+            commitVectorEdit(next);
+            vectorMessage('Tecla R: vector cambiado a magenta.');
+          }
+          return;
+        }
+      }
+
+      // Tecla B: activa la herramienta Borrar cuando el cursor está sobre el canvas
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'b' || e.key === 'B') && !isTypingInInput) {
+        if (lastCanvas2DMouse.over && state.dieline) {
+          e.preventDefault();
+          if (!vectorEditing) toggle(true);
+          setVectorTool('erase');
+          return;
+        }
+      }
+
+      // Tecla S: 1ª vez activa selección por rectángulo; 2ª vez conmuta 'Mismo color de trazo'
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 's' || e.key === 'S') && !isTypingInInput) {
+        if (lastCanvas2DMouse.over && state.dieline) {
+          e.preventDefault();
+          if (vectorEditing && vectorTool === 'select' && selectBoxMode) {
+            toggleSelectSameColor();
+            return;
+          }
+          if (!vectorEditing) toggle(true);
+          setVectorTool('select');
+          selectBoxMode = true;
+          vectorRefreshControls();
+          vectorMessage('Selección por rectángulo activa (S). Arrastra un rectángulo o pulsa S otra vez para conmutar Mismo color de trazo.');
+          return;
+        }
+      }
+
+      // Tecla L: activa herramienta Línea cuando el cursor está sobre el canvas
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'l' || e.key === 'L') && !isTypingInInput) {
+        if (lastCanvas2DMouse.over && state.dieline) {
+          e.preventDefault();
+          if (!vectorEditing) toggle(true);
+          setVectorTool('line');
+          return;
+        }
+      }
+
       if (vectorEditing && e.shiftKey && (e.key === 'M' || e.key === 'm')) {
         e.preventDefault();
         applyBoxMoveOrCopy();
       }
       if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'f' || e.key === 'F')) {
-        const activeTag = document.activeElement ? document.activeElement.tagName : '';
-        if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
+        if (isTypingInInput) return;
         if (lastCanvas2DMouse.over && state.dieline) {
           const hit = VectorCAD.hit(state.dieline, lastCanvas2DMouse, Infinity);
           if (hit) {
             e.preventDefault();
-            const res = DielineEngine.repairSingleSegmentEndpoints(
-              state.dieline.cutSegments,
-              state.dieline.foldSegments,
-              hit.kind,
-              hit.index
-            );
-            if (res.changed) {
-              const next = {
-                ...state.dieline,
-                cutSegments: res.cutSegments,
-                foldSegments: res.foldSegments
-              };
+            try {
+              const next = VectorCAD.collide(state.dieline, hit, lastCanvas2DMouse, true);
               commitVectorEdit(next);
-              vectorMessage('Tecla F: línea ajustada hasta la intersección más cercana.');
-            } else {
-              vectorMessage('Tecla F: la línea más cercana ya está conectada o no tiene cruce alcanzable.');
+              vectorMessage('Tecla F: extremo más cercano prolongado hasta colisionar.');
+            } catch (err) {
+              vectorMessage('Tecla F: no hay colisión delante de ese extremo.');
             }
           }
         }
@@ -6461,6 +8718,12 @@
           e.stopPropagation();
           deleteCurrentVectorSelection();
         }
+      }
+    });
+    window.addEventListener('keyup', e => {
+      if (e.key === 'Shift' && moveShiftHeld) {
+        moveShiftHeld = false;
+        if (vectorEditing && vectorTool === 'move' && vectorDraft?.moveRef) render2FDieline();
       }
     });
     document.getElementById('vector-apply-kind').onclick=()=>{if(!vectorLine())return;try {const model=VectorCAD.classify(state.dieline,vectorSelection,document.getElementById('vector-kind').value==='fold'?'fold':'cut');vectorSelection=null;commitVectorEdit(model);}catch(error){vectorMessage(error.message);}};
@@ -6616,23 +8879,33 @@
           shouldOverwrite ? existing.num : undefined,
           {thumbnail3dDataUrl}
         );
-        const nextList = shouldOverwrite
-          ? userLibraryModels.map(model => Number(model.num) === Number(item.num) ? item : model)
-          : [item,...userLibraryModels];
         let saved;
-        if(window.__TAURI__?.core?.invoke) {
-          const command = shouldOverwrite ? 'replace_library_model' : 'add_library_model';
-          saved = await window.__TAURI__.core.invoke(command,{model:item});
-        } else if (/^https?:$/.test(window.location.protocol)) {
-          const method = shouldOverwrite ? 'PUT' : 'POST';
-          const response = await fetch('/api/library-models', {method,headers:{'Content-Type':'application/json'},body:JSON.stringify(item)});
-          if (!response.ok) throw new Error((await response.json()).error || 'No se pudo guardar el modelo en el proyecto.');
-          saved = await response.json();
+        if(shouldOverwrite){
+          if(window.__TAURI__?.core?.invoke) saved=await window.__TAURI__.core.invoke('replace_library_model',{model:item});
+          else if (/^https?:$/.test(window.location.protocol)) {
+            const response = await fetch('/api/library-models', {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(item)});
+            if (!response.ok) throw new Error((await response.json()).error || 'No se pudo sobreescribir el modelo en el proyecto.');
+            saved=await response.json();
+          } else {
+            const nextList = userLibraryModels.map(m => Number(m.num) === Number(item.num) ? item : m);
+            window.localStorage.setItem(USER_LIBRARY_KEY, JSON.stringify(nextList));
+            saved={warnings:['Modelo guardado solo en este navegador. Abre la aplicación de escritorio o el servidor local para incorporarlo al proyecto.']};
+          }
+          const idx = userLibraryModels.findIndex(m => Number(m.num) === Number(item.num));
+          if (idx >= 0) userLibraryModels[idx] = item;
+          else userLibraryModels.unshift(item);
         } else {
-          window.localStorage.setItem(USER_LIBRARY_KEY,JSON.stringify(nextList));
-          saved = {warnings:['Modelo guardado solo en este navegador. Abre la aplicación de escritorio o el servidor local para incorporarlo al proyecto.']};
+          if(window.__TAURI__?.core?.invoke) saved=await window.__TAURI__.core.invoke('add_library_model',{model:item});
+          else if (/^https?:$/.test(window.location.protocol)) {
+            const response = await fetch('/api/library-models', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(item)});
+            if (!response.ok) throw new Error((await response.json()).error || 'No se pudo guardar el modelo en el proyecto.');
+            saved=await response.json();
+          } else {
+            window.localStorage.setItem(USER_LIBRARY_KEY,JSON.stringify([item,...userLibraryModels]));
+            saved={warnings:['Modelo guardado solo en este navegador. Abre la aplicación de escritorio o el servidor local para incorporarlo al proyecto.']};
+          }
+          userLibraryModels.unshift(item);
         }
-        userLibraryModels = nextList;
         catalogPreviewCache.delete(Number(item.num));
         state.activeFefcoEntry=item;state.fileName=item.name;
         setHeaderActiveModel(item.name, false);
