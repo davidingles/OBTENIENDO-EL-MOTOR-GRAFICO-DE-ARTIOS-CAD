@@ -360,3 +360,36 @@ test('VectorCAD selectShortestConnectedPath selecciona todos los vectores concat
   assert.equal(res.items.length, 3);
   assert.deepEqual(res.items.map(it => it.index), [0, 1, 2]);
 });
+
+test('VectorCAD intersectLines (herramienta Intersección, tecla I) prolonga dos trazos abiertos hasta encontrarse', () => {
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  assert.match(html, /id="vector-tool-intersect"/);
+
+  // Caso 1: línea vertical abierta abajo-izquierda y diagonal abierta arriba-derecha (como en la captura)
+  let m = blankModel();
+  m = VectorCAD.addLine(m, { x: 0, y: 0 }, { x: 0, y: 30 }, 'cut');       // vertical en x=0
+  m = VectorCAD.addLine(m, { x: 40, y: 90 }, { x: 80, y: 130 }, 'cut');   // diagonal y = x + 50 -> cruza x=0 en (0, 50)
+
+  const prev = VectorCAD.intersectPreview(m, { kind: 'cut', index: 0 }, { kind: 'cut', index: 1 });
+  assert.ok(prev && Math.abs(prev.vertex.x - 0) < 0.01 && Math.abs(prev.vertex.y - 50) < 0.01);
+
+  const joined = VectorCAD.intersectLines(m, { kind: 'cut', index: 0 }, { kind: 'cut', index: 1 });
+  assert.ok(Math.abs(joined.cutSegments[0].x1 - 0) < 0.01 && Math.abs(joined.cutSegments[0].y1 - 0) < 0.01);
+  assert.ok(Math.abs(joined.cutSegments[0].x2 - 0) < 0.01 && Math.abs(joined.cutSegments[0].y2 - 50) < 0.01);
+  assert.ok(Math.abs(joined.cutSegments[1].x1 - 0) < 0.01 && Math.abs(joined.cutSegments[1].y1 - 50) < 0.01);
+  assert.ok(Math.abs(joined.cutSegments[1].x2 - 80) < 0.01 && Math.abs(joined.cutSegments[1].y2 - 130) < 0.01);
+
+  // Caso 2: corte + hendido también se prolongan hasta encontrarse
+  let mMix = blankModel();
+  mMix = VectorCAD.addLine(mMix, { x: 0, y: 0 }, { x: 40, y: 0 }, 'cut');
+  mMix = VectorCAD.addLine(mMix, { x: 100, y: 30 }, { x: 100, y: 80 }, 'fold');
+  const joinedMix = VectorCAD.intersectLines(mMix, { kind: 'cut', index: 0 }, { kind: 'fold', index: 0 });
+  assert.ok(Math.abs(joinedMix.cutSegments[0].x2 - 100) < 0.01 && Math.abs(joinedMix.cutSegments[0].y2 - 0) < 0.01);
+  assert.ok(Math.abs(joinedMix.foldSegments[0].x1 - 100) < 0.01 && Math.abs(joinedMix.foldSegments[0].y1 - 0) < 0.01);
+
+  // Caso 3: líneas paralelas lanzan error claro
+  let mPar = blankModel();
+  mPar = VectorCAD.addLine(mPar, { x: 0, y: 0 }, { x: 50, y: 0 }, 'cut');
+  mPar = VectorCAD.addLine(mPar, { x: 0, y: 20 }, { x: 50, y: 20 }, 'cut');
+  assert.throws(() => VectorCAD.intersectLines(mPar, { kind: 'cut', index: 0 }, { kind: 'cut', index: 1 }), /paralelas/i);
+});

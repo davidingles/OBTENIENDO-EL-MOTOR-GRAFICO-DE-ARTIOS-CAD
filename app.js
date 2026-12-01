@@ -6028,10 +6028,11 @@
           const vv = document.getElementById('vector-value');
           if (cv && vv && document.activeElement !== cv) cv.value = vv.value;
         }
-      } else if (['smart-trim', 'extend', 'trim', 'erase', 'erase-partial'].includes(vectorTool)) {
+      } else if (['smart-trim', 'intersect', 'extend', 'trim', 'erase', 'erase-partial'].includes(vectorTool)) {
         modal.hidden = false;
         const titles = {
           'smart-trim': 'Trim (T)',
+          intersect: 'Intersección (I)',
           extend: 'Extender (F)',
           trim: 'Contraer',
           erase: 'Borrar (B)',
@@ -6039,6 +6040,7 @@
         };
         const hints = {
           'smart-trim': 'Atajo T o clic: borra el vector más cercano o solo el tramo entre cruces más próximo al cursor. Esc/Espacio: soltar.',
+          intersect: 'Atajo I: haz clic cerca del primer trazo y luego cerca del segundo; ambos se prolongarán hasta encontrarse.',
           extend: 'Atajo F o clic: prolonga el extremo más cercano de la línea hasta colisionar sin reducir nada.',
           trim: 'Pulsa cerca del extremo de una línea para contraerlo hasta la primera intersección.',
           erase: 'Atajo B: haz clic sobre una línea/guía o arrastra un rectángulo para borrar todas las líneas cruzadas.',
@@ -6149,6 +6151,7 @@
       guide:'Haz clic en el lienzo para colocar una línea guía infinita horizontal, vertical o con ángulo.',
       parallel:'Haz clic cerca de cualquier línea, curva o guía, indica la distancia y pulsa Enter. Ctrl+Shift+S fija la distancia.',
       'smart-trim':'Trim (T): borra el vector más cercano o solo el tramo entre cruces más próximo al cursor.',
+      intersect:'Intersección (I): haz clic cerca de un trazo abierto y luego cerca de otro para prolongarlos hasta encontrarse.',
       extend:'Pulsa cerca del extremo que quieres extender hasta el siguiente trazo (Atajo: F).',
       trim:'Pulsa cerca del extremo que quieres contraer hasta la primera intersección interior.',
       chamfer:'Introduce la distancia y pulsa las dos líneas que forman la esquina.',
@@ -6818,6 +6821,23 @@
         vectorMessage('Guía eliminada.');
         return;
       }
+      if (vectorTool === 'intersect') {
+        const targetHit = hit || VectorCAD.hit(state.dieline, raw, Infinity);
+        if (!targetHit) { vectorMessage('Haz clic cerca de una línea de corte o de hendido.'); return; }
+        if (!vectorDraft?.intersect) {
+          vectorDraft = { ref: targetHit, click: raw, intersect: true };
+          vectorSelection = targetHit;
+          vectorMessage('Primer trazo seleccionado. Haz clic cerca del segundo trazo para prolongarlos hasta encontrarse.');
+          vectorRefreshControls();
+          return;
+        }
+        const model = VectorCAD.intersectLines(state.dieline, vectorDraft.ref, targetHit, vectorDraft.click, raw);
+        vectorDraft = null;
+        vectorSelection = null;
+        commitVectorEdit(model);
+        vectorMessage('Intersección aplicada: ambos trazos prolongados hasta encontrarse.');
+        return;
+      }
       if (!hit) { vectorMessage('Pulsa sobre una línea de corte o de hendido.'); return; }
       vectorSelection = hit;
       if (vectorTool === 'erase') { vectorSelection = null; commitVectorEdit(VectorCAD.erase(state.dieline, hit)); }
@@ -7416,6 +7436,36 @@
       return;
     }
 
+    // 4b. Intersección (I) live preview after 1st click
+    if (vectorTool === 'intersect' && vectorDraft?.intersect && vectorDraft.ref && vectorPointer && state.dieline) {
+      const secondHit = VectorCAD.hit(state.dieline, vectorPointer, Infinity);
+      if (secondHit && (secondHit.kind !== vectorDraft.ref.kind || secondHit.index !== vectorDraft.ref.index)) {
+        const preview = VectorCAD.intersectPreview(state.dieline, vectorDraft.ref, secondHit, vectorDraft.click, vectorPointer);
+        if (preview) {
+          ctx.save();
+          ctx.strokeStyle = '#00e5ff';
+          ctx.lineWidth = 2 * dpr;
+          ctx.setLineDash([5 * dpr, 4 * dpr]);
+          ctx.beginPath();
+          ctx.moveTo(tf.toScreenX(preview.movedS.x), tf.toScreenY(preview.movedS.y));
+          ctx.lineTo(tf.toScreenX(preview.vertex.x), tf.toScreenY(preview.vertex.y));
+          ctx.lineTo(tf.toScreenX(preview.movedT.x), tf.toScreenY(preview.movedT.y));
+          ctx.stroke();
+          ctx.setLineDash([]);
+          const vx = tf.toScreenX(preview.vertex.x), vy = tf.toScreenY(preview.vertex.y);
+          ctx.fillStyle = '#00e5ff';
+          ctx.beginPath();
+          ctx.arc(vx, vy, 4 * dpr, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.2 * dpr;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+      return;
+    }
+
     // Cota (Acotar ortogonal en X / Y) draft preview
     if (vectorTool === 'dimension' && vectorDraft?.point && vectorPointer) {
       const p = vectorDraft.point;
@@ -7679,7 +7729,7 @@
     if (toggleBtnEl) toggleBtnEl.onclick = () => toggle(!vectorEditing);
     const closeBtnEl = document.getElementById('vector-close');
     if (closeBtnEl) closeBtnEl.onclick = () => toggle(false);
-    for(const tool of ['select','move','dimension','line','pen','rect','circle','handle','fill','stroke','guide','parallel','mirror','group','smart-trim','extend','trim','chamfer','fillet','scale','erase','erase-partial']) {
+    for(const tool of ['select','move','dimension','line','pen','rect','circle','handle','fill','stroke','guide','parallel','mirror','group','smart-trim','intersect','extend','trim','chamfer','fillet','scale','erase','erase-partial']) {
       const btn = document.getElementById('vector-tool-'+tool);
       if (btn) btn.onclick = () => {
         if (!vectorEditing) toggle(true);
@@ -8674,6 +8724,17 @@
           selectBoxMode = true;
           vectorRefreshControls();
           vectorMessage('Selección por rectángulo activa (S). Arrastra un rectángulo o pulsa S otra vez para conmutar Mismo color de trazo.');
+          return;
+        }
+      }
+
+      // Tecla I: activa herramienta Intersección (2 clics para prolongar dos trazos hasta encontrarse)
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'i' || e.key === 'I') && !isTypingInInput) {
+        if (state.dieline) {
+          e.preventDefault();
+          if (!vectorEditing) toggle(true);
+          setVectorTool('intersect');
+          vectorMessage('Intersección (I) activa: haz clic cerca del primer trazo y luego cerca del segundo.');
           return;
         }
       }

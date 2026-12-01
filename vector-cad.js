@@ -1112,6 +1112,49 @@
     if(distance(start,a(s))<EPS){s.x1=p.x;s.y1=p.y;}else{s.x2=p.x;s.y2=p.y;}
     delete s.vectorGroup;return m;
   }
+  function computeIntersectEndpoints(s,t,clickFirst,clickSecond){
+    const v={x:s.x2-s.x1,y:s.y2-s.y1},w={x:t.x2-t.x1,y:t.y2-t.y1};
+    const i=intersection(a(s),v,a(t),w);
+    if(!i)return null;
+    const vertex={x:s.x1+i.t*v.x,y:s.y1+i.t*v.y};
+    const pickKeep=(seg,param,click)=>{
+      if(param<=EPS)return 'b';
+      if(param>=1-EPS)return 'a';
+      if(click&&Number.isFinite(click.x)&&Number.isFinite(click.y)){
+        const dx=seg.x2-seg.x1,dy=seg.y2-seg.y1,l2=dx*dx+dy*dy;
+        if(l2>EPS){
+          const u=((click.x-seg.x1)*dx+(click.y-seg.y1)*dy)/l2;
+          return u<param?'a':'b';
+        }
+      }
+      return distance(vertex,a(seg))>=distance(vertex,b(seg))?'a':'b';
+    };
+    const keepS=pickKeep(s,i.t,clickFirst);
+    const keepT=pickKeep(t,i.u,clickSecond);
+    const fixedS=keepS==='a'?a(s):b(s);
+    const fixedT=keepT==='a'?a(t):b(t);
+    if(distance(fixedS,vertex)<1e-3||distance(fixedT,vertex)<1e-3)return null;
+    return {vertex,keepS,keepT,fixedS,fixedT,movedS:keepS==='a'?b(s):a(s),movedT:keepT==='a'?b(t):a(t)};
+  }
+  function intersectPreview(model,first,second,clickFirst,clickSecond){
+    if(!model||!first||!second)return null;
+    if(first.kind===second.kind&&first.index===second.index)return null;
+    const s=get(model,first),t=get(model,second);
+    if(!s||!t)return null;
+    return computeIntersectEndpoints(s,t,clickFirst,clickSecond);
+  }
+  function intersectLines(model,first,second,clickFirst,clickSecond){
+    if(!first||!second)throw Error('Selecciona dos líneas para calcular su intersección.');
+    if(first.kind===second.kind&&first.index===second.index)throw Error('Selecciona otra línea diferente.');
+    const m=normalize(model),s=get(m,first),t=get(m,second);
+    if(!s||!t)throw Error('Selecciona dos líneas válidas.');
+    const res=computeIntersectEndpoints(s,t,clickFirst,clickSecond);
+    if(!res)throw Error('Las líneas son paralelas o colineales y no se cruzan.');
+    if(res.keepS==='a'){s.x2=res.vertex.x;s.y2=res.vertex.y;}else{s.x1=res.vertex.x;s.y1=res.vertex.y;}
+    if(res.keepT==='a'){t.x2=res.vertex.x;t.y2=res.vertex.y;}else{t.x1=res.vertex.x;t.y1=res.vertex.y;}
+    delete s.vectorGroup;delete t.vectorGroup;
+    return m;
+  }
   function corner(model,first,second,value,rounded){
     if(first.kind!==second.kind)throw Error('Las dos líneas deben ser del mismo tipo: corte o hendido.');
     if(first.index===second.index)throw Error('Selecciona otra línea.');
@@ -1271,5 +1314,5 @@
     }
     return engine.enforceFlapLengthLimit(m);
   }
-  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,findNearestReference,parallelDistanceToPoint,parallelEntityPreview,addParallelEntity,parallelGuideParams,addParallelGuide,evalCubicBezier,sampleBezierPathPoints,upsertBezierPath,hitBezierControl,getReferenceSegments,moveReference,copyReference,eraseSegmentSpan,selectConnectedChain,selectShortestConnectedPath,groupSegments,ungroupSegments,setStrokeColor,setSegmentsColor,clearStrokeColors,mirrorSegments,deleteGuide,clearGuides,collide,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
+  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,findNearestReference,parallelDistanceToPoint,parallelEntityPreview,addParallelEntity,parallelGuideParams,addParallelGuide,evalCubicBezier,sampleBezierPathPoints,upsertBezierPath,hitBezierControl,getReferenceSegments,moveReference,copyReference,eraseSegmentSpan,selectConnectedChain,selectShortestConnectedPath,groupSegments,ungroupSegments,setStrokeColor,setSegmentsColor,clearStrokeColors,mirrorSegments,deleteGuide,clearGuides,collide,intersectPreview,intersectLines,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
 });
