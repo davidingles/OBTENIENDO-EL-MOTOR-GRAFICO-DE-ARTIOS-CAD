@@ -4242,6 +4242,7 @@
     document.getElementById('btn-create-blend')?.addEventListener('click',createBlendScene);
     setupClientPublishing();
     initVectorEditor();
+    initNumericInputWheelControls();
 
     document.getElementById('btn-set-base')?.addEventListener('click', () => {
       setBaseFace(state.selectedFaceId);
@@ -5818,6 +5819,7 @@
       'vector-handle-radius',
       'vector-guide-angle',
       'vector-mirror-angle',
+      'vector-array-angle',
       'vector-parallel-dist',
       'vector-move-dist',
       'vector-scale-origin'
@@ -5834,6 +5836,7 @@
       ['vector-value', '5'],
       ['vector-corner-value', '5'],
       ['vector-mirror-count', '1'],
+      ['vector-array-count', '1'],
       ['vector-kind', 'cut']
     ];
     for (const [id, val] of defaults) {
@@ -5942,6 +5945,7 @@
     const strokeFields = document.getElementById('vector-modal-stroke-fields');
     const selectFields = document.getElementById('vector-modal-select-fields');
     const mirrorFields = document.getElementById('vector-modal-mirror-fields');
+    const arrayFields = document.getElementById('vector-modal-array-fields');
     const groupFields = document.getElementById('vector-modal-group-fields');
     const rectFields = document.getElementById('vector-modal-rect-fields');
     const circleFields = document.getElementById('vector-modal-circle-fields');
@@ -5965,6 +5969,7 @@
         if (strokeFields) strokeFields.hidden = true;
         if (selectFields) selectFields.hidden = true;
         if (mirrorFields) mirrorFields.hidden = true;
+        if (arrayFields) arrayFields.hidden = true;
         if (groupFields) groupFields.hidden = true;
         if (rectFields) rectFields.hidden = true;
         circleFields.hidden = true;
@@ -6000,6 +6005,10 @@
         modal.hidden = false;
         modalTitle.textContent = 'Espejo / Array';
         if (mirrorFields) mirrorFields.hidden = false;
+      } else if (vectorTool === 'array') {
+        modal.hidden = false;
+        modalTitle.textContent = 'Array · Girar y copiar';
+        if (arrayFields) arrayFields.hidden = false;
       } else if (vectorTool === 'group') {
         modal.hidden = false;
         modalTitle.textContent = 'Grupo (Ctrl+G)';
@@ -6157,6 +6166,7 @@
       fill:'Haz clic dentro de cualquier figura cerrada para rellenarla de color. Alt+clic quita el relleno.',
       stroke:'Haz clic sobre cualquier trazo o grupo para cambiarle el color. Alt+clic restaura su color original.',
       mirror:'Espejo / Array: haz clic en la línea o guía que servirá de eje de simetría.',
+      array:'Array: haz clic en el centro de giro; mueve el ratón y haz clic para soltar, o escribe los grados y número de copias.',
       group:'Grupo: selecciona varios trazos y pulsa Ctrl+G para agrupar o Ctrl+Shift+G para desagrupar.',
       rect:'Pulsa dos esquinas para dibujar un rectángulo a mano, o indica ancho y alto exactos. Mayús: cuadrado.',
       circle:'Pulsa el centro y el borde para dibujar un círculo a mano, o indica un radio/diámetro exacto.',
@@ -6280,6 +6290,90 @@
         commitVectorEdit(res.model);
         vectorMessage(res.partial ? 'Trim (T): tramo entre cruces eliminado.' : 'Trim (T): vector completo eliminado.');
       }
+      return true;
+    } catch (err) {
+      vectorMessage(err.message || String(err));
+      return false;
+    }
+  }
+
+  function getArrayTargetItems() {
+    if (!state.dieline) return null;
+    if (vectorSelection?.type === 'multi' && vectorSelection.items?.length) {
+      return vectorSelection.items.map(it => ({ kind: it.kind || 'cut', index: it.index }));
+    }
+    if (vectorSelection?.type === 'line') {
+      const segs = VectorCAD.getReferenceSegments(state.dieline, vectorSelection);
+      if (segs.length > 1 && segs[0]?.vectorGroup) {
+        const grp = segs[0].vectorGroup;
+        const out = [];
+        for (const k of ['cut', 'fold']) {
+          (k === 'fold' ? state.dieline.foldSegments : state.dieline.cutSegments).forEach((s, idx) => {
+            if (s.vectorGroup === grp) out.push({ kind: k, index: idx });
+          });
+        }
+        if (out.length) return out;
+      }
+      return [{ kind: vectorSelection.kind || 'cut', index: vectorSelection.index }];
+    }
+    return null;
+  }
+  function getArrayPreviewSegments(model, items) {
+    if (!model) return [];
+    if (Array.isArray(items) && items.length) {
+      const out = [];
+      for (const it of items) {
+        const seg = (it.kind === 'fold' ? model.foldSegments : model.cutSegments)?.[it.index];
+        if (seg) out.push(seg);
+      }
+      return out;
+    }
+    return [...(model.cutSegments || []), ...(model.foldSegments || [])];
+  }
+  function computeArrayLiveAngle(center, items, pointerPt, snap15 = false) {
+    if (!center || !pointerPt) return 0;
+    const segs = getArrayPreviewSegments(state.dieline, items);
+    let sx = 0, sy = 0, n = 0;
+    for (const s of segs) {
+      sx += s.x1 + s.x2;
+      sy += s.y1 + s.y2;
+      n += 2;
+    }
+    let refRad = 0;
+    if (n > 0) {
+      const cx = sx / n, cy = sy / n;
+      if (Math.hypot(cx - center.x, cy - center.y) > 0.5) {
+        refRad = Math.atan2(-(cy - center.y), cx - center.x);
+      }
+    }
+    const curRad = Math.atan2(-(pointerPt.y - center.y), pointerPt.x - center.x);
+    let deg = (curRad - refRad) * 180 / Math.PI;
+    while (deg > 180) deg -= 360;
+    while (deg <= -180) deg += 360;
+    if (snap15) deg = Math.round(deg / 15) * 15;
+    return +deg.toFixed(2);
+  }
+  function applyActiveArray(overrideAngleDeg = null) {
+    if (!state.dieline || !vectorDraft?.arrayCenter) {
+      vectorMessage('Primero haz clic en el lienzo para fijar el centro de giro.');
+      return false;
+    }
+    const typedDeg = parseOptionalFinite('vector-array-angle');
+    const angleDeg = overrideAngleDeg !== null
+      ? overrideAngleDeg
+      : (typedDeg !== null ? typedDeg : (vectorPointer ? computeArrayLiveAngle(vectorDraft.arrayCenter, vectorDraft.arrayItems, vectorPointer, moveShiftHeld) : null));
+    if (angleDeg === null || !Number.isFinite(angleDeg) || Math.abs(angleDeg) < 1e-4) {
+      vectorMessage('Mueve el ratón o escribe un ángulo distinto de 0°.');
+      return false;
+    }
+    const copies = Math.max(1, Math.min(360, Math.round(Number(document.getElementById('vector-array-count')?.value) || 1)));
+    try {
+      const next = VectorCAD.rotateArraySegments(state.dieline, vectorDraft.arrayItems, vectorDraft.arrayCenter, angleDeg, copies);
+      vectorDraft = null;
+      vectorSelection = null;
+      document.getElementById('vector-array-angle')?.blur?.();
+      commitVectorEdit(next);
+      vectorMessage(`Array aplicado: ${copies} copia(s) cada ${Number(angleDeg).toFixed(1)}°.`);
       return true;
     } catch (err) {
       vectorMessage(err.message || String(err));
@@ -6447,6 +6541,21 @@
         vectorMessage(copies > 1
           ? `Array en espejo creado (${copies} copias).`
           : (isCopy ? 'Copia en espejo creada.' : 'Espejo aplicado sobre la selección.'));
+        return;
+      }
+      if (vectorTool === 'array') {
+        if (!vectorDraft?.arrayCenter) {
+          const arrayItems = getArrayTargetItems();
+          const segs = getArrayPreviewSegments(state.dieline, arrayItems);
+          if (!segs.length) { vectorMessage('No hay trazos para girar y copiar.'); return; }
+          vectorDraft = { arrayCenter: { x: p.x, y: p.y }, arrayItems };
+          vectorMessage('Centro de giro fijado. Mueve el ratón y haz clic para soltar, o escribe los grados y copias + Enter.');
+          render2FDieline();
+          return;
+        }
+        const typedDeg = parseOptionalFinite('vector-array-angle');
+        const angleDeg = typedDeg !== null ? typedDeg : computeArrayLiveAngle(vectorDraft.arrayCenter, vectorDraft.arrayItems, p, Boolean(e.shiftKey || moveShiftHeld));
+        applyActiveArray(angleDeg);
         return;
       }
       if (vectorTool === 'group') {
@@ -7206,6 +7315,81 @@
       ctx.restore();
       return;
     }
+    if (vectorTool === 'array') {
+      const q = vectorPointer;
+      ctx.save();
+      if (!vectorDraft?.arrayCenter) {
+        const sx = tf.toScreenX(q.x), sy = tf.toScreenY(q.y);
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 1.6 * dpr;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 6 * dpr, 0, Math.PI * 2);
+        ctx.moveTo(sx - 10 * dpr, sy); ctx.lineTo(sx + 10 * dpr, sy);
+        ctx.moveTo(sx, sy - 10 * dpr); ctx.lineTo(sx, sy + 10 * dpr);
+        ctx.stroke();
+        ctx.fillStyle = '#facc15';
+        ctx.font = 11.5 * dpr + 'px sans-serif';
+        ctx.fillText(`Centro de giro (${q.x.toFixed(1)}, ${q.y.toFixed(1)})`, sx + 12 * dpr, sy - 8 * dpr);
+        ctx.restore();
+        return;
+      }
+      const center = vectorDraft.arrayCenter;
+      const cxScreen = tf.toScreenX(center.x), cyScreen = tf.toScreenY(center.y);
+      const qxScreen = tf.toScreenX(q.x), qyScreen = tf.toScreenY(q.y);
+      const typedDeg = parseOptionalFinite('vector-array-angle');
+      const angleDeg = typedDeg !== null ? typedDeg : computeArrayLiveAngle(center, vectorDraft.arrayItems, q, moveShiftHeld);
+      const copies = Math.max(1, Math.min(360, Math.round(Number(document.getElementById('vector-array-count')?.value) || 1)));
+      const segs = getArrayPreviewSegments(state.dieline, vectorDraft.arrayItems);
+
+      // Radio guía desde centro de giro hasta el cursor
+      ctx.strokeStyle = 'rgba(250, 204, 21, 0.7)';
+      ctx.lineWidth = 1.3 * dpr;
+      ctx.setLineDash([5 * dpr, 4 * dpr]);
+      ctx.beginPath();
+      ctx.moveTo(cxScreen, cyScreen);
+      ctx.lineTo(qxScreen, qyScreen);
+      ctx.stroke();
+
+      // Vista previa en tiempo real de todas las copias rotadas
+      if (Math.abs(angleDeg) > 1e-4 && segs.length) {
+        const maxDrawCopies = Math.min(copies, 120);
+        ctx.strokeStyle = '#00e5ff';
+        ctx.lineWidth = 1.6 * dpr;
+        ctx.setLineDash([5 * dpr, 3 * dpr]);
+        ctx.beginPath();
+        for (let k = 1; k <= maxDrawCopies; k++) {
+          const rad = -(angleDeg * k) * Math.PI / 180;
+          const cos = Math.cos(rad), sin = Math.sin(rad);
+          for (const s of segs) {
+            const dx1 = s.x1 - center.x, dy1 = s.y1 - center.y;
+            const dx2 = s.x2 - center.x, dy2 = s.y2 - center.y;
+            const r1x = center.x + dx1 * cos - dy1 * sin;
+            const r1y = center.y + dx1 * sin + dy1 * cos;
+            const r2x = center.x + dx2 * cos - dy2 * sin;
+            const r2y = center.y + dx2 * sin + dy2 * cos;
+            ctx.moveTo(tf.toScreenX(r1x), tf.toScreenY(r1y));
+            ctx.lineTo(tf.toScreenX(r2x), tf.toScreenY(r2y));
+          }
+        }
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+
+      // Marca dorada del centro de giro
+      ctx.fillStyle = '#facc15';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.4 * dpr;
+      ctx.beginPath();
+      ctx.arc(cxScreen, cyScreen, 5 * dpr, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#facc15';
+      ctx.font = 11.5 * dpr + 'px sans-serif';
+      ctx.fillText(`Array ${angleDeg.toFixed(1)}° × ${copies} copia(s)`, qxScreen + 12 * dpr, qyScreen - 8 * dpr);
+      ctx.restore();
+      return;
+    }
     if (vectorTool === 'stroke') {
       const ref = VectorCAD.findNearestReference(state.dieline, vectorPointer);
       if (ref && ref.type !== 'guide') {
@@ -7728,6 +7912,77 @@
     syncArtworkControls();
   }
 
+  function initNumericInputWheelControls() {
+    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+    document.addEventListener('wheel', (e) => {
+      const target = e.target;
+      const el = (target && typeof target.closest === 'function')
+        ? target.closest('input')
+        : (target && target.tagName === 'INPUT' ? target : null);
+      if (!el || el.disabled || el.readOnly) return;
+
+      const type = String(el.type || '').toLowerCase();
+      const inputMode = String(el.getAttribute ? (el.getAttribute('inputmode') || '') : '').toLowerCase();
+      const isNumeric = type === 'number' || inputMode === 'decimal' || inputMode === 'numeric';
+      if (!isNumeric) return;
+
+      const deltaY = Number(e.deltaY);
+      if (!Number.isFinite(deltaY) || deltaY === 0) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const dir = deltaY < 0 ? 1 : -1;
+      const stepAttr = el.getAttribute ? el.getAttribute('step') : null;
+      let step = 1;
+      if (stepAttr && stepAttr !== 'any' && Number.isFinite(Number(stepAttr)) && Number(stepAttr) > 0) {
+        step = Number(stepAttr);
+      } else if (el.id === 'vector-scale-factor' || el.id === 'cad-unit-scale') {
+        step = 0.1;
+      }
+      if (e.shiftKey) step = Number((step * 10).toFixed(4));
+      else if (e.altKey) step = Math.max(0.05, Number((step * 0.1).toFixed(4)));
+
+      const raw = String(el.value ?? '').trim().replace(',', '.');
+      const hasVal = raw !== '' && Number.isFinite(Number(raw));
+      const cur = hasVal ? Number(raw) : 0;
+
+      const minAttr = el.getAttribute ? el.getAttribute('min') : null;
+      const maxAttr = el.getAttribute ? el.getAttribute('max') : null;
+      let min = (minAttr !== null && minAttr !== '' && Number.isFinite(Number(minAttr))) ? Number(minAttr) : null;
+      const max = (maxAttr !== null && maxAttr !== '' && Number.isFinite(Number(maxAttr))) ? Number(maxAttr) : null;
+
+      if (min === null) {
+        const allowNegative = /(angle|dx|dy|hinge|art-x|art-y)/i.test(el.id || '');
+        if (!allowNegative) {
+          min = (el.id === 'vector-scale-factor' || el.id === 'cad-unit-scale') ? 0.1 : 0;
+        }
+      }
+
+      let next;
+      if (!hasVal && min !== null && min > 0 && dir > 0) {
+        next = min;
+      } else {
+        next = cur + dir * step;
+      }
+      if (min !== null && next < min) next = min;
+      if (max !== null && next > max) next = max;
+      next = Number(next.toFixed(4));
+
+      el.value = String(next);
+      if (typeof Event === 'function' && typeof el.dispatchEvent === 'function') {
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      } else {
+        if (typeof el.oninput === 'function') el.oninput({ target: el });
+        if (typeof el.onchange === 'function') el.onchange({ target: el });
+      }
+      if (el.closest?.('#vector-tool-modal, #vector-controls')) {
+        render2FDieline();
+      }
+    }, { passive: false });
+  }
+
   function initVectorEditor() {
     const controls=document.getElementById('vector-controls');
     const upImg = document.getElementById('vector-upload-image');
@@ -7764,7 +8019,7 @@
     if (toggleBtnEl) toggleBtnEl.onclick = () => toggle(!vectorEditing);
     const closeBtnEl = document.getElementById('vector-close');
     if (closeBtnEl) closeBtnEl.onclick = () => toggle(false);
-    for(const tool of ['select','move','dimension','line','pen','rect','circle','handle','fill','stroke','guide','parallel','mirror','group','smart-trim','intersect','extend','trim','chamfer','fillet','scale','erase','erase-partial']) {
+    for(const tool of ['select','move','dimension','line','pen','rect','circle','handle','fill','stroke','guide','parallel','mirror','array','group','smart-trim','intersect','extend','trim','chamfer','fillet','scale','erase','erase-partial']) {
       const btn = document.getElementById('vector-tool-'+tool);
       if (btn) btn.onclick = () => {
         if (!vectorEditing) toggle(true);
@@ -7840,6 +8095,29 @@
         }
       };
     }
+
+    const arrayAngleInp = document.getElementById('vector-array-angle');
+    const arrayCountInp = document.getElementById('vector-array-count');
+    const btnApplyArray = document.getElementById('vector-btn-apply-array');
+    if (arrayAngleInp) {
+      arrayAngleInp.oninput = () => render2FDieline();
+      arrayAngleInp.onkeydown = (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          applyActiveArray();
+        }
+      };
+    }
+    if (arrayCountInp) {
+      arrayCountInp.oninput = () => render2FDieline();
+      arrayCountInp.onkeydown = (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          applyActiveArray();
+        }
+      };
+    }
+    if (btnApplyArray) btnApplyArray.onclick = () => applyActiveArray();
 
     const toggleSelectSameColor = (forceState = null) => {
       selectSameColor = forceState === null ? !selectSameColor : Boolean(forceState);
@@ -8600,7 +8878,7 @@
         return;
       }
 
-      if (e.key === 'Shift' && vectorEditing && vectorTool === 'move' && vectorDraft?.moveRef) {
+      if (e.key === 'Shift' && vectorEditing && ((vectorTool === 'move' && vectorDraft?.moveRef) || (vectorTool === 'array' && vectorDraft?.arrayCenter))) {
         moveShiftHeld = true;
         render2FDieline();
       }
@@ -8654,6 +8932,23 @@
           if (!vectorEditing) toggle(true);
           setVectorTool(lastUsedVectorTool);
           vectorMessage(`Herramienta anterior recuperada (${lastUsedVectorTool}).`);
+          return;
+        }
+      }
+
+      // En Array tras fijar centro: teclear directamente una cifra escribe los grados de giro
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && vectorEditing && vectorTool === 'array' && vectorDraft?.arrayCenter && !isTypingInInput) {
+        if (/^[0-9.,-]$/.test(e.key)) {
+          e.preventDefault();
+          const angInp = document.getElementById('vector-array-angle');
+          if (angInp) {
+            angInp.value = e.key === ',' ? '.' : e.key;
+            angInp.focus();
+            if (typeof angInp.setSelectionRange === 'function') {
+              angInp.setSelectionRange(angInp.value.length, angInp.value.length);
+            }
+          }
+          render2FDieline();
           return;
         }
       }

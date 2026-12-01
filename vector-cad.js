@@ -835,6 +835,65 @@
     return m;
   }
 
+  function rotateArraySegments(model,selectedItems,center,angleDeg,copies=1){
+    if(!center||!Number.isFinite(center.x)||!Number.isFinite(center.y))throw Error('Indica un centro de giro válido.');
+    const deg=Number(angleDeg);
+    if(!Number.isFinite(deg)||Math.abs(deg)<1e-6)throw Error('Indica un ángulo de giro distinto de 0°.');
+    const count=Math.max(1,Math.min(360,Math.round(Number(copies)||1)));
+    const m=normalize(model);
+    let items=Array.isArray(selectedItems)&&selectedItems.length?selectedItems:null;
+    if(!items){
+      items=[];
+      for(const kind of ['cut','fold']){
+        (list(m,kind)||[]).forEach((s,index)=>items.push({s,kind,index}));
+      }
+    }else{
+      // Expandir grupos completos si algún trazo pertenece a un grupo
+      const groups=new Set();
+      const keySet=new Set();
+      const expanded=[];
+      const addIt=(kind,index)=>{
+        const k=`${kind}:${index}`;
+        if(keySet.has(k))return;
+        const s=list(m,kind)?.[index];
+        if(!s)return;
+        keySet.add(k);
+        expanded.push({s,kind,index});
+        if(s.vectorGroup)groups.add(s.vectorGroup);
+      };
+      for(const it of items)addIt(it.kind||'cut',it.index);
+      if(groups.size){
+        for(const kind of ['cut','fold']){
+          (list(m,kind)||[]).forEach((s,index)=>{
+            if(s.vectorGroup&&groups.has(s.vectorGroup))addIt(kind,index);
+          });
+        }
+      }
+      items=expanded;
+    }
+    if(!items.length)throw Error('No hay trazos seleccionados para girar y copiar.');
+
+    const originals=items.map(it=>({kind:it.kind||'cut',seg:{...(list(m,it.kind||'cut')?.[it.index])}})).filter(o=>Number.isFinite(o.seg.x1));
+    const cx=center.x,cy=center.y;
+    for(let k=1;k<=count;k++){
+      const rad=-(deg*k)*Math.PI/180;
+      const cos=Math.cos(rad),sin=Math.sin(rad);
+      const rotPt=(pt)=>{
+        const dx=pt.x-cx,dy=pt.y-cy;
+        return {x:cx+dx*cos-dy*sin,y:cy+dx*sin+dy*cos};
+      };
+      const groupId='array-'+Date.now()+'-'+k+'-'+Math.random().toString(36).slice(2);
+      for(const {kind,seg} of originals){
+        const r1=rotPt({x:seg.x1,y:seg.y1});
+        const r2=rotPt({x:seg.x2,y:seg.y2});
+        const extra={type:kind==='fold'?'FOLD':'CUT',vectorGroup:groupId,vectorCreated:true};
+        if(seg.strokeColor)extra.strokeColor=seg.strokeColor;
+        list(m,kind).push(line(r1,r2,extra));
+      }
+    }
+    return m;
+  }
+
   function deleteGuide(model,id){
     const m=normalize(model);
     m.guides=(Array.isArray(m.guides)?m.guides:[]).filter(g=>g.id!==id);
@@ -1366,5 +1425,5 @@
     }
     return engine.enforceFlapLengthLimit(m);
   }
-  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,findNearestReference,parallelDistanceToPoint,parallelEntityPreview,addParallelEntity,parallelGuideParams,addParallelGuide,evalCubicBezier,sampleBezierPathPoints,upsertBezierPath,hitBezierControl,getReferenceSegments,moveReference,copyReference,eraseSegmentSpan,selectConnectedChain,selectShortestConnectedPath,groupSegments,ungroupSegments,setStrokeColor,setSegmentsColor,clearStrokeColors,mirrorSegments,deleteGuide,clearGuides,collide,intersectPreview,intersectLines,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
+  return {normalize,hit,snap,classify,erase,addLine,rectangle,circle,handle,addGuide,hitGuide,findNearestReference,parallelDistanceToPoint,parallelEntityPreview,addParallelEntity,parallelGuideParams,addParallelGuide,evalCubicBezier,sampleBezierPathPoints,upsertBezierPath,hitBezierControl,getReferenceSegments,moveReference,copyReference,eraseSegmentSpan,selectConnectedChain,selectShortestConnectedPath,groupSegments,ungroupSegments,setStrokeColor,setSegmentsColor,clearStrokeColors,mirrorSegments,rotateArraySegments,deleteGuide,clearGuides,collide,intersectPreview,intersectLines,corner,scale,rebuild,get,findHoleSegments,moveHole,copyHole,deleteHole,segmentIntersectsBox,selectInBox,moveSegments,copySegments,deleteSegments,eraseInBox,erasePartialInBox,stretch};
 });

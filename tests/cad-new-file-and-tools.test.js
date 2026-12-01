@@ -455,3 +455,31 @@ test('VectorCAD Espejo: soporta eje horizontal y eje con ángulo personalizado e
   assert.ok(Math.abs(mirroredAng.cutSegments[1].x1 - 20) < 0.01 && Math.abs(mirroredAng.cutSegments[1].y1 - 10) < 0.01);
   assert.ok(Math.abs(mirroredAng.cutSegments[1].x2 - 20) < 0.01 && Math.abs(mirroredAng.cutSegments[1].y2 - 30) < 0.01);
 });
+
+test('VectorCAD Array circular (rotateArraySegments) y rueda del ratón en inputs numéricos', () => {
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  assert.match(html, /id="vector-tool-array"/);
+  assert.match(html, /id="vector-modal-array-fields"/);
+  assert.match(html, /id="vector-array-angle"/);
+  assert.match(html, /id="vector-array-count"/);
+
+  let m = blankModel();
+  m = VectorCAD.addLine(m, { x: 100, y: 0 }, { x: 150, y: 0 }, 'cut');
+  // 3 copias cada 90° alrededor de (0,0) -> (0,-100)-(0,-150), (-100,0)-(-150,0), (0,100)-(0,150)
+  const arr = VectorCAD.rotateArraySegments(m, [{ kind: 'cut', index: 0 }], { x: 0, y: 0 }, 90, 3);
+  assert.equal(arr.cutSegments.length, 4);
+  // 1ª copia (+90° -> arriba en canvas Y hacia abajo): (0, -100) a (0, -150)
+  assert.ok(Math.abs(arr.cutSegments[1].x1 - 0) < 0.01 && Math.abs(arr.cutSegments[1].y1 - (-100)) < 0.01);
+  assert.ok(Math.abs(arr.cutSegments[1].x2 - 0) < 0.01 && Math.abs(arr.cutSegments[1].y2 - (-150)) < 0.01);
+  // 2ª copia (+180°): (-100, 0) a (-150, 0)
+  assert.ok(Math.abs(arr.cutSegments[2].x1 - (-100)) < 0.01 && Math.abs(arr.cutSegments[2].y1 - 0) < 0.01);
+  // 3ª copia (+270°): (0, 100) a (0, 150)
+  assert.ok(Math.abs(arr.cutSegments[3].x1 - 0) < 0.01 && Math.abs(arr.cutSegments[3].y1 - 100) < 0.01);
+
+  // Rechaza ángulo 0°
+  assert.throws(() => VectorCAD.rotateArraySegments(m, null, { x: 0, y: 0 }, 0, 2), /distinto de 0/i);
+
+  // app.js incluye control global de rueda en inputs numéricos
+  const appJs = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+  assert.match(appJs, /function initNumericInputWheelControls\(/);
+});
