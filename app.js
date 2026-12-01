@@ -6653,6 +6653,32 @@
   }
   function startMoveAtPoint(pt) {
     if (!state.dieline || !pt) return false;
+    // Si hay una selección múltiple (>1 trazo), agarrar y mover toda la selección completa
+    if (vectorSelection?.type === 'multi' && Array.isArray(vectorSelection.items) && vectorSelection.items.length > 1) {
+      const moveItems = vectorSelection.items
+        .map(it => ({ kind: it.kind || 'cut', index: it.index }))
+        .filter(it => Boolean(VectorCAD.get(state.dieline, it)));
+      if (moveItems.length > 1) {
+        vectorDraft = {
+          moveRef: { type: 'multi', items: moveItems },
+          moveItems,
+          origin: { x: pt.x, y: pt.y },
+          lastCursor: { x: pt.x, y: pt.y },
+          moveMode: 'whole',
+          endKey: null,
+          endPt: null,
+          fixedPt: null
+        };
+        vectorPointer = pt;
+        const distInp = document.getElementById('vector-move-dist');
+        if (distInp && !(moveCopyRepeatDist > 0)) distInp.value = '';
+        vectorRefreshControls();
+        vectorMessage(moveCopyRepeatDist > 0
+          ? `Selección agarrada (${moveItems.length} trazos · Copiar ${moveCopyRepeatDist} mm activo). Mueve el ratón y haz clic.`
+          : `Selección agarrada (${moveItems.length} trazos). Clic: deposita libre (Shift: ortogonal) · Cifra + Enter: distancia · Ctrl+Shift+S: copiar.`);
+        return true;
+      }
+    }
     const ref = VectorCAD.findNearestReference(state.dieline, pt);
     if (!ref) {
       vectorMessage('No hay ningún vector o guía cerca para mover.');
@@ -6689,6 +6715,10 @@
   }
   function cycleMoveMode() {
     if (!vectorDraft?.moveRef) return false;
+    if (vectorDraft.moveRef.type === 'multi') {
+      vectorMessage('Con varios trazos seleccionados, Mover desplaza toda la selección en bloque.');
+      return false;
+    }
     if (vectorDraft.moveRef.type === 'guide' || !vectorDraft.endKey) {
       vectorMessage('Las guías infinitas solo se desplazan completas.');
       return false;
@@ -6757,9 +6787,18 @@
       return false;
     }
     lastMoveDist = +movedDist.toFixed(2);
-    const res = isCopy
-      ? VectorCAD.copyReference(state.dieline, vectorDraft.moveRef, dx, dy)
-      : VectorCAD.moveReference(state.dieline, vectorDraft.moveRef, dx, dy);
+    const isMultiMove = vectorDraft.moveRef.type === 'multi' && Array.isArray(vectorDraft.moveItems) && vectorDraft.moveItems.length > 0;
+    const movedCount = isMultiMove ? vectorDraft.moveItems.length : 1;
+    const res = isMultiMove
+      ? {
+          model: isCopy
+            ? VectorCAD.copySegments(state.dieline, vectorDraft.moveItems, dx, dy)
+            : VectorCAD.moveSegments(state.dieline, vectorDraft.moveItems, dx, dy),
+          entityType: 'multi'
+        }
+      : (isCopy
+          ? VectorCAD.copyReference(state.dieline, vectorDraft.moveRef, dx, dy)
+          : VectorCAD.moveReference(state.dieline, vectorDraft.moveRef, dx, dy));
     vectorDraft = null;
     vectorSelection = null;
     const distInp = document.getElementById('vector-move-dist');
@@ -6775,10 +6814,11 @@
     } else {
       commitVectorEdit(res.model);
     }
-    const verb = isCopy ? 'copiado' : 'desplazado';
+    const verb = isCopy ? (isMultiMove ? 'copiados' : 'copiado') : (isMultiMove ? 'desplazados' : 'desplazado');
+    const subject = isMultiMove ? `${movedCount} trazos` : 'Vector';
     vectorMessage(orthoAxis
-      ? `Vector ${verb} ${movedDist.toFixed(1)} mm (${orthoAxis === 'x' ? 'horizontal' : 'vertical'}).`
-      : `Vector ${verb} ΔX: ${dx.toFixed(1)} mm, ΔY: ${(-dy).toFixed(1)} mm.`);
+      ? `${subject} ${verb} ${movedDist.toFixed(1)} mm (${orthoAxis === 'x' ? 'horizontal' : 'vertical'}).`
+      : `${subject} ${verb} ΔX: ${dx.toFixed(1)} mm, ΔY: ${(-dy).toFixed(1)} mm.`);
     return true;
   }
   function applySmartTrimAtPoint(pt) {
@@ -7735,7 +7775,9 @@
       const ref = hasGrabbed ? vectorDraft.moveRef : VectorCAD.findNearestReference(state.dieline, vectorPointer);
       if (ref) {
         const diag = Math.hypot(ctx.canvas.width, ctx.canvas.height) + 200;
-        const segs = VectorCAD.getReferenceSegments(state.dieline, ref);
+        const segs = ref.type === 'multi' && Array.isArray(ref.items)
+          ? ref.items.map(it => VectorCAD.get(state.dieline, it)).filter(Boolean)
+          : VectorCAD.getReferenceSegments(state.dieline, ref);
         ctx.save();
         // Resaltar vector original
         ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
