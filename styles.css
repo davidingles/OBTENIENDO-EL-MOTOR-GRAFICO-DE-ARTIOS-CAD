@@ -3291,10 +3291,10 @@ html[data-theme="dark"] .fold-order-step-row.active .fold-order-step-title {
   position: absolute;
   top: auto;
   bottom: 14px;
-  left: 84px;
+  left: 98px;
   right: 122px;
   width: auto;
-  max-width: calc(100% - 206px);
+  max-width: calc(100% - 220px);
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -3442,12 +3442,18 @@ html[data-theme="dark"] .fold-order-step-row.active .fold-order-step-title {
 
 .canvas-2d-stage .vector-modal-hint {
   margin: 0;
-  font-size: 10.5px;
-  color: #64748b;
-  opacity: 0.68;
-  flex: 1 1 180px;
-  min-width: 140px;
-  line-height: 1.28;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #1e293b;
+  opacity: 1;
+  flex: 1 1 220px;
+  min-width: 160px;
+  line-height: 1.38;
+}
+
+.canvas-2d-stage .vector-modal-hint strong {
+  color: #0284c7;
+  font-weight: 700;
 }
 
 .canvas-2d-stage .vector-modal-close {
@@ -3483,7 +3489,12 @@ html[data-theme="dark"] .canvas-2d-stage .vector-modal-fields input[type="number
 }
 
 html[data-theme="dark"] .canvas-2d-stage .vector-modal-hint {
-  color: #94a3b8;
+  color: #e2e8f0;
+  opacity: 1;
+}
+
+html[data-theme="dark"] .canvas-2d-stage .vector-modal-hint strong {
+  color: #38bdf8;
 }
 
 html[data-theme="dark"] .canvas-2d-stage .vector-modal-close {
