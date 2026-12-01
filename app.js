@@ -5817,6 +5817,7 @@
       'vector-handle-height',
       'vector-handle-radius',
       'vector-guide-angle',
+      'vector-mirror-angle',
       'vector-parallel-dist',
       'vector-move-dist',
       'vector-scale-origin'
@@ -6409,9 +6410,17 @@
         return;
       }
       if (vectorTool === 'mirror') {
-        const axisRef = mirrorAxisOrientation === 'h'
-          ? { type: 'guide', p0: { x: p.x, y: p.y }, v: { x: 1, y: 0 } }
-          : { type: 'guide', p0: { x: p.x, y: p.y }, v: { x: 0, y: 1 } };
+        const customAngle = parseOptionalFinite('vector-mirror-angle');
+        let axisV;
+        if (customAngle !== null) {
+          const rad = customAngle * Math.PI / 180;
+          axisV = { x: Math.cos(rad), y: -Math.sin(rad) };
+        } else if (mirrorAxisOrientation === 'h') {
+          axisV = { x: 1, y: 0 };
+        } else {
+          axisV = { x: 0, y: 1 };
+        }
+        const axisRef = { type: 'guide', p0: { x: p.x, y: p.y }, v: axisV };
         const isCopy = document.getElementById('vector-mirror-copy')?.checked !== false;
         const copies = Math.max(1, Math.min(50, Math.round(Number(document.getElementById('vector-mirror-count')?.value) || 1)));
         let selItems = null;
@@ -6433,6 +6442,7 @@
         }
         const next = VectorCAD.mirrorSegments(state.dieline, selItems, axisRef, { isCopy, copies });
         vectorSelection = null;
+        document.getElementById('vector-mirror-angle')?.blur?.();
         commitVectorEdit(next);
         vectorMessage(copies > 1
           ? `Array en espejo creado (${copies} copias).`
@@ -7161,6 +7171,7 @@
     // 1f. Mirror axis interactive guide preview & Stroke hover highlight
     if (vectorTool === 'mirror') {
       const q = vectorPointer;
+      const customAngle = parseOptionalFinite('vector-mirror-angle');
       const diag = Math.hypot(ctx.canvas.width, ctx.canvas.height) + 200;
       ctx.save();
       ctx.strokeStyle = '#facc15';
@@ -7168,7 +7179,15 @@
       ctx.setLineDash([8 * dpr, 5 * dpr]);
       ctx.beginPath();
       let label;
-      if (mirrorAxisOrientation === 'h') {
+      if (customAngle !== null) {
+        const rad = customAngle * Math.PI / 180;
+        const dx = Math.cos(rad);
+        const dy = -Math.sin(rad);
+        const sx = tf.toScreenX(q.x), sy = tf.toScreenY(q.y);
+        ctx.moveTo(sx - dx * diag, sy - dy * diag);
+        ctx.lineTo(sx + dx * diag, sy + dy * diag);
+        label = `Eje espejo ${customAngle}°`;
+      } else if (mirrorAxisOrientation === 'h') {
         const sy = tf.toScreenY(q.y);
         ctx.moveTo(0, sy);
         ctx.lineTo(ctx.canvas.width, sy);
@@ -7791,14 +7810,36 @@
     }
     const btnMirrorV = document.getElementById('vector-btn-mirror-v');
     const btnMirrorH = document.getElementById('vector-btn-mirror-h');
+    const mirrorAngleInp = document.getElementById('vector-mirror-angle');
     const setMirrorAxisOrient = (orient) => {
       mirrorAxisOrientation = orient === 'h' ? 'h' : 'v';
+      if (mirrorAngleInp) mirrorAngleInp.value = '';
       btnMirrorV?.classList?.toggle('active', mirrorAxisOrientation === 'v');
       btnMirrorH?.classList?.toggle('active', mirrorAxisOrientation === 'h');
       render2FDieline();
     };
     if (btnMirrorV) btnMirrorV.onclick = () => setMirrorAxisOrient('v');
     if (btnMirrorH) btnMirrorH.onclick = () => setMirrorAxisOrient('h');
+    if (mirrorAngleInp) {
+      mirrorAngleInp.oninput = () => {
+        const hasAngle = parseOptionalFinite('vector-mirror-angle') !== null;
+        btnMirrorV?.classList?.toggle('active', !hasAngle && mirrorAxisOrientation === 'v');
+        btnMirrorH?.classList?.toggle('active', !hasAngle && mirrorAxisOrientation === 'h');
+        render2FDieline();
+      };
+      mirrorAngleInp.onkeydown = (e) => {
+        if (e.key === ' ' || e.code === 'Space') {
+          e.preventDefault();
+          mirrorAngleInp.blur();
+          setMirrorAxisOrient(mirrorAxisOrientation === 'h' ? 'v' : 'h');
+          vectorMessage(`Eje de espejo cambiado a ${mirrorAxisOrientation === 'h' ? 'Horizontal' : 'Vertical'}.`);
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          mirrorAngleInp.blur();
+          render2FDieline();
+        }
+      };
+    }
 
     const toggleSelectSameColor = (forceState = null) => {
       selectSameColor = forceState === null ? !selectSameColor : Boolean(forceState);
@@ -8597,6 +8638,12 @@
           vectorMessage(`Guía cambiada a ${guideOrientation === 'h' ? 'Horizontal' : 'Vertical'}.`);
           return;
         }
+        if (vectorEditing && vectorTool === 'mirror') {
+          e.preventDefault();
+          setMirrorAxisOrient(mirrorAxisOrientation === 'h' ? 'v' : 'h');
+          vectorMessage(`Eje de espejo cambiado a ${mirrorAxisOrientation === 'h' ? 'Horizontal' : 'Vertical'}.`);
+          return;
+        }
         if (vectorEditing && vectorTool !== 'select') {
           e.preventDefault();
           releaseActiveToolWithEsc();
@@ -8607,6 +8654,24 @@
           if (!vectorEditing) toggle(true);
           setVectorTool(lastUsedVectorTool);
           vectorMessage(`Herramienta anterior recuperada (${lastUsedVectorTool}).`);
+          return;
+        }
+      }
+
+      // En Espejo (vertical u horizontal): teclear directamente una cifra escribe los grados del eje
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && vectorEditing && vectorTool === 'mirror' && !isTypingInInput) {
+        if (/^[0-9.,-]$/.test(e.key)) {
+          e.preventDefault();
+          const angInp = document.getElementById('vector-mirror-angle');
+          if (angInp) {
+            angInp.value = e.key === ',' ? '.' : e.key;
+            angInp.focus();
+            if (typeof angInp.setSelectionRange === 'function') {
+              angInp.setSelectionRange(angInp.value.length, angInp.value.length);
+            }
+            if (typeof angInp.oninput === 'function') angInp.oninput();
+          }
+          render2FDieline();
           return;
         }
       }

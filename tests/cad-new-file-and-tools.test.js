@@ -435,4 +435,23 @@ test('3D plano sin deformación en paneles sin hendido, reclasificación magenta
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   assert.match(html, /class="vtool-ico"/);
   assert.match(html, /id="vector-tool-parallel"[^>]*Atajo: P/);
+  assert.match(html, /id="vector-mirror-angle"/);
+});
+
+test('VectorCAD Espejo: soporta eje horizontal y eje con ángulo personalizado en grados', () => {
+  let m = blankModel();
+  m = VectorCAD.addLine(m, { x: 10, y: 20 }, { x: 30, y: 20 }, 'cut');
+
+  // 1. Eje horizontal y = 50 -> (10,20)-(30,20) reflejado a (10,80)-(30,80)
+  const mirroredH = VectorCAD.mirrorSegments(m, null, { type: 'guide', p0: { x: 0, y: 50 }, v: { x: 1, y: 0 } }, { isCopy: true, copies: 1 });
+  assert.equal(mirroredH.cutSegments.length, 2);
+  assert.ok(Math.abs(mirroredH.cutSegments[1].x1 - 10) < 0.01 && Math.abs(mirroredH.cutSegments[1].y1 - 80) < 0.01);
+  assert.ok(Math.abs(mirroredH.cutSegments[1].x2 - 30) < 0.01 && Math.abs(mirroredH.cutSegments[1].y2 - 80) < 0.01);
+
+  // 2. Eje a -45° pasando por (0,0) (v = (cos(-45), -sin(-45)) = (√2/2, √2/2), recta y = x) -> (10,20) se refleja a (20,10)
+  const rad = -45 * Math.PI / 180;
+  const mirroredAng = VectorCAD.mirrorSegments(m, null, { type: 'guide', p0: { x: 0, y: 0 }, v: { x: Math.cos(rad), y: -Math.sin(rad) } }, { isCopy: true, copies: 1 });
+  assert.equal(mirroredAng.cutSegments.length, 2);
+  assert.ok(Math.abs(mirroredAng.cutSegments[1].x1 - 20) < 0.01 && Math.abs(mirroredAng.cutSegments[1].y1 - 10) < 0.01);
+  assert.ok(Math.abs(mirroredAng.cutSegments[1].x2 - 20) < 0.01 && Math.abs(mirroredAng.cutSegments[1].y2 - 30) < 0.01);
 });
