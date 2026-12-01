@@ -1331,7 +1331,9 @@
           p2: { x: mx + 1, y: my },
           midpoint: { x: mx, y: my },
           lengthMm: 2,
-          orientation: 'HORIZONTAL'
+          orientation: 'HORIZONTAL',
+          defaultAngle: 0,
+          isOrphanBridge: true
         });
       }
     }
@@ -2815,7 +2817,8 @@
       if(child===null||visited.has(child))continue;
       visited.add(child);queue.push(child);
       const face=faces.find(f=>f.id===child);face.parentId=parent;
-      hinges.push({...h,parentFaceId:parent,childFaceId:child,parentId:parent,childId:child,defaultAngle:(h.defaultAngle??90)*(reverse?-1:1),animSteps:h.animSteps?.map(s=>({...s,deltaDeg:s.deltaDeg*(reverse?-1:1)}))});
+      const nextDefaultAngle = (h.isOrphanBridge || h.defaultAngle === 0) ? 0 : (h.defaultAngle ?? 90) * (reverse ? -1 : 1);
+      hinges.push({...h,parentFaceId:parent,childFaceId:child,parentId:parent,childId:child,defaultAngle:nextDefaultAngle,animSteps:h.animSteps?.map(s=>({...s,deltaDeg:s.deltaDeg*(reverse?-1:1)}))});
     }}
     if(visited.size!==faces.length)throw new Error('Hay paneles sin unión de hendido. Revisa la clasificación de las capas.');
     if (options && options.keepDimensionBase) {

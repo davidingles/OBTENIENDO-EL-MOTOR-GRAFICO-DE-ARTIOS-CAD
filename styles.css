@@ -3638,7 +3638,7 @@ body.vicente-focus-mode .right-floating-container {
   cursor: pointer;
 }
 
-/* Barra de herramientas en 2 filas con iconos/botones un poco más grandes */
+/* Barra de herramientas en 2 filas con iconos SVG a color más grandes y nítidos */
 #vector-controls.vector-dock-bar .vector-tools {
   display: grid;
   grid-template-columns: repeat(12, auto);
@@ -3647,13 +3647,33 @@ body.vicente-focus-mode .right-floating-container {
   margin-bottom: 0;
 }
 #vector-controls.vector-dock-bar .vector-tools button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
-  padding: 5px 10px;
+  font-weight: 500;
+  padding: 6px 10px;
   line-height: 1.25;
   white-space: nowrap;
+  border-radius: 7px;
+  transition: transform 0.12s ease, background 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+#vector-controls.vector-dock-bar .vector-tools button .vtool-ico {
+  width: 19px;
+  height: 19px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.35));
+  transition: transform 0.14s ease;
+}
+#vector-controls.vector-dock-bar .vector-tools button:hover .vtool-ico {
+  transform: scale(1.12);
+}
+#vector-controls.vector-dock-bar .vector-tools button.active .vtool-ico {
+  transform: scale(1.1);
+  filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.55));
 }
 .right-floating-container {
-  top: 86px;
+  top: 90px;
 }
 
 /* Fila superior izquierda: leyenda Corte/Hendido + 6 círculos de color de trazo */

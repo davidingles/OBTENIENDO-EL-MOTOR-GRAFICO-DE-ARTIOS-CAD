@@ -822,7 +822,8 @@
   }
 
   async function setBaseFace(faceId) {
-    if (faceId === null || faceId === undefined || !state.baseDieline) return;
+    const srcModel = state.baseDieline || state.dieline;
+    if (faceId === null || faceId === undefined || !srcModel) return;
     const c2d = document.getElementById('canvas-2d');
     const pickBaseBtn = document.getElementById('tool-pick-base');
     document.body.style.cursor = 'wait';
@@ -832,9 +833,12 @@
     try {
       const savedArtworks = state.artworks.length ? state.artworks.map(a => ({ ...a })) : (state.artwork ? [{ ...state.artwork }] : null);
       const savedActiveIdx = state.activeArtworkIndex;
-      const model = DielineEngine.setDimensionBaseFace(state.baseDieline, faceId);
+      const model = DielineEngine.setDimensionBaseFace(srcModel, faceId);
+      if (typeof DielineEngine.generateOutsideArrowData === 'function') {
+        model.outsideArrowData = DielineEngine.generateOutsideArrowData(model);
+      }
       resetPickModes();
-      applyNewDielineModel(model, state.fileName, false, state.canAddToLibrary);
+      applyNewDielineModel(model, state.fileName, false, state.canAddToLibrary, Boolean(srcModel.hasExplicitSupport));
       syncParametricInputsUI(model);
       if (savedArtworks && savedArtworks.length) await restoreArtworkLayers(savedArtworks, savedActiveIdx);
     } catch (error) {
@@ -850,7 +854,8 @@
   }
 
   async function setSupportFace(faceId) {
-    if (faceId === null || faceId === undefined || !state.baseDieline) return;
+    const srcModel = state.baseDieline || state.dieline;
+    if (faceId === null || faceId === undefined || !srcModel) return;
     const c2d = document.getElementById('canvas-2d');
     const pickSupportBtn = document.getElementById('tool-pick-support');
     document.body.style.cursor = 'wait';
@@ -860,7 +865,8 @@
     try {
       const savedArtworks = state.artworks.length ? state.artworks.map(a => ({ ...a })) : (state.artwork ? [{ ...state.artwork }] : null);
       const savedActiveIdx = state.activeArtworkIndex;
-      const model = DielineEngine.rerootDielineModel(state.baseDieline, faceId, { keepDimensionBase: true });
+      const model = DielineEngine.rerootDielineModel(srcModel, faceId, { keepDimensionBase: true });
+      model.hasExplicitSupport = true;
       resetPickModes();
       applyNewDielineModel(model, state.fileName, true, state.canAddToLibrary, true);
       syncParametricInputsUI(model);
@@ -1674,8 +1680,8 @@
       faceHolder.name = `FaceHolder_${face.id}_${safeFaceName}`;
       parentContainer.add(faceHolder);
 
-      // Generar la malla 3D con los canales de hendido chafados por ambas caras
-      const faceHinges = allHingesByFace.get(faceId) || [];
+      // Generar la malla 3D con los canales de hendido chafados por ambas caras (excluyendo puentes sintéticos sin hendido)
+      const faceHinges = (allHingesByFace.get(faceId) || []).filter(h => !h.isOrphanBridge);
       const geo = createCrushedPanelGeometry(face, faceHinges, caliper, model.bounds);
       // Trasladar respecto al pivote padre (que está en z = 0, centro exacto del espesor)
       geo.translate(-originOffset3D.x, -originOffset3D.y, -originOffset3D.z);
@@ -1730,30 +1736,32 @@
         const p1_3d = new THREE.Vector3(hinge.p1.x, -hinge.p1.y, 0);
         const p2_3d = new THREE.Vector3(hinge.p2.x, -hinge.p2.y, 0);
 
-        const cPts = [
-          new THREE.Vector3(p1_3d.x - originOffset3D.x, p1_3d.y - originOffset3D.y, -coreRadius - 0.1),
-          new THREE.Vector3(p2_3d.x - originOffset3D.x, p2_3d.y - originOffset3D.y, -coreRadius - 0.1),
-          new THREE.Vector3(p1_3d.x - originOffset3D.x, p1_3d.y - originOffset3D.y, +coreRadius + 0.1),
-          new THREE.Vector3(p2_3d.x - originOffset3D.x, p2_3d.y - originOffset3D.y, +coreRadius + 0.1)
-        ];
-        creaseLinesGroup.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(cPts), creaseLineMat));
-
         const segVec = new THREE.Vector3().subVectors(p2_3d, p1_3d);
         const segLen = segVec.length();
         const axis3d = segVec.clone().normalize();
 
-        // Cilindro de fibra comprimida exactamente en el eje central z = 0 del hendido chafado
-        if (segLen > 1 && coreRadius > 0.08) {
-          const knuckleGeo = new THREE.CylinderGeometry(coreRadius, coreRadius, segLen, 16, 1, false);
-          const knuckleMesh = new THREE.Mesh(knuckleGeo, matCreaseCore);
-          knuckleMesh.name = `Hendido_Nucleo_${hinge.id}`;
-          knuckleMesh.castShadow = true;
-          knuckleMesh.receiveShadow = true;
+        if (!hinge.isOrphanBridge) {
+          const cPts = [
+            new THREE.Vector3(p1_3d.x - originOffset3D.x, p1_3d.y - originOffset3D.y, -coreRadius - 0.1),
+            new THREE.Vector3(p2_3d.x - originOffset3D.x, p2_3d.y - originOffset3D.y, -coreRadius - 0.1),
+            new THREE.Vector3(p1_3d.x - originOffset3D.x, p1_3d.y - originOffset3D.y, +coreRadius + 0.1),
+            new THREE.Vector3(p2_3d.x - originOffset3D.x, p2_3d.y - originOffset3D.y, +coreRadius + 0.1)
+          ];
+          creaseLinesGroup.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(cPts), creaseLineMat));
 
-          const midPt = new THREE.Vector3().addVectors(p1_3d, p2_3d).multiplyScalar(0.5).sub(originOffset3D);
-          knuckleMesh.position.copy(midPt);
-          knuckleMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis3d);
-          faceHolder.add(knuckleMesh);
+          // Cilindro de fibra comprimida exactamente en el eje central z = 0 del hendido chafado
+          if (segLen > 1 && coreRadius > 0.08) {
+            const knuckleGeo = new THREE.CylinderGeometry(coreRadius, coreRadius, segLen, 16, 1, false);
+            const knuckleMesh = new THREE.Mesh(knuckleGeo, matCreaseCore);
+            knuckleMesh.name = `Hendido_Nucleo_${hinge.id}`;
+            knuckleMesh.castShadow = true;
+            knuckleMesh.receiveShadow = true;
+
+            const midPt = new THREE.Vector3().addVectors(p1_3d, p2_3d).multiplyScalar(0.5).sub(originOffset3D);
+            knuckleMesh.position.copy(midPt);
+            knuckleMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis3d);
+            faceHolder.add(knuckleMesh);
+          }
         }
 
         const p1Local = new THREE.Vector3(p1_3d.x - originOffset3D.x, p1_3d.y - originOffset3D.y, 0);
@@ -1838,7 +1846,9 @@
    * Cada área móvil termina a 90° respecto a su padre, sin sobreplegado.
    */
   function computeHingeAngleAtProgress(hinge, childFace, progressT, sequenceMode) {
+    if (hinge.isOrphanBridge) return 0;
     const hasCustomAngle = state.customHingeTargetAngles && state.customHingeTargetAngles[hinge.id] !== undefined;
+    if (!hasCustomAngle && hinge.defaultAngle === 0) return 0;
     const customTargetDeg = hasCustomAngle ? Number(state.customHingeTargetAngles[hinge.id]) : null;
 
     // Orden de plegado personalizado por pasos (1, 2, 3...) o reseteado por el usuario
@@ -3195,10 +3205,11 @@
       ctx.restore();
     }
 
-    // 1. Rellenar caras detectadas del troquel (no en modo dibujo libre archivo-nuevo)
-    if (state.view2D.showFaces && !model.isNewBlankFile) {
-      const dimBaseFaceId = model.dimensionBaseFaceId ?? model.rootFaceId;
-      const supportFaceId = model.rootFaceId;
+    // 1. Rellenar caras detectadas del troquel (en archivo-nuevo se muestran en cuanto el usuario elige base o apoyo)
+    const showFaceOverlay = state.view2D.showFaces && (!model.isNewBlankFile || model.hasExplicitBase || model.hasExplicitSupport);
+    if (showFaceOverlay) {
+      const dimBaseFaceId = (model.isNewBlankFile && !model.hasExplicitBase) ? null : (model.dimensionBaseFaceId ?? model.rootFaceId);
+      const supportFaceId = (model.isNewBlankFile && !model.hasExplicitSupport) ? null : model.rootFaceId;
       for (const face of model.faces) {
         const isSelected = (Array.isArray(state.selectedFaceIds) && state.selectedFaceIds.some(id => String(id) === String(face.id))) || face.id === state.selectedFaceId;
         const isDimBase = face.id === dimBaseFaceId;
@@ -3308,7 +3319,8 @@
     // 5. Dibujar Flechas y Cotas (L, W, H) - Regidas por el switch de 3 estados (Ocultas, Principales, Todas)
     const dimMode = state.dimensionDisplayMode || 'main';
     if (state.showDimensions && state.view2D.showCota && dimMode !== 'none') {
-      if (!model.isNewBlankFile) {
+      const showAutoDims = !model.isNewBlankFile || Boolean(model.hasExplicitBase);
+      if (showAutoDims) {
         if (dimMode === 'all' && (!model.outsideArrowData || !model.outsideArrowData.length)) {
           model.outsideArrowData = DielineEngine.generateOutsideArrowData(model);
         }
@@ -3317,7 +3329,7 @@
         }
       }
       let arrowList = [];
-      if (model.isNewBlankFile) {
+      if (!showAutoDims) {
         arrowList = (model.sizeArrowData || []).filter(sa => sa.isUserCreated);
       } else if (dimMode === 'main') {
         arrowList = (model.sizeArrowData || []).filter(sa => ['L', 'W', 'H'].includes(sa.lineName) || sa.isMain || sa.isUserCreated);
@@ -3412,8 +3424,8 @@
       }
     }
 
-    // 6. Etiquetas de cada cara (no en modo dibujo libre archivo-nuevo)
-    if (state.view2D.showLabels && state.showAreaLabels !== false && !model.isNewBlankFile) {
+    // 6. Etiquetas de cada cara (en archivo-nuevo aparecen al elegir base o apoyo)
+    if (state.view2D.showLabels && state.showAreaLabels !== false && (!model.isNewBlankFile || model.hasExplicitBase || model.hasExplicitSupport)) {
       for (const face of model.faces) {
         const sx = tf.toScreenX(face.centroid.x);
         const sy = tf.toScreenY(face.centroid.y);
@@ -6014,7 +6026,7 @@
         updateMoveLockedUI();
       } else if (vectorTool === 'parallel') {
         modal.hidden = false;
-        modalTitle.textContent = 'Paralelo';
+        modalTitle.textContent = 'Paralelo (P)';
         if (parallelFields) parallelFields.hidden = false;
         updateParallelLockedUI();
       } else if (vectorTool === 'chamfer' || vectorTool === 'fillet') {
@@ -7577,6 +7589,10 @@
       refreshArtworkAtlas(model);
     }
     rebuild3DMesh();setMasterFold(state.masterFold);buildHingeSlidersUI(model);vectorRefreshControls();
+    if (model.faces?.length) {
+      updateDielineInfoUI(model);
+      syncParametricInputsUI(model);
+    }
     if (typeof updateB1RetranqueosUI === 'function') updateB1RetranqueosUI(model);
   }
   function commitVectorEdit(model) {
@@ -8724,6 +8740,17 @@
           selectBoxMode = true;
           vectorRefreshControls();
           vectorMessage('Selección por rectángulo activa (S). Arrastra un rectángulo o pulsa S otra vez para conmutar Mismo color de trazo.');
+          return;
+        }
+      }
+
+      // Tecla P: activa herramienta Paralelo
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'p' || e.key === 'P') && !isTypingInInput) {
+        if (state.dieline) {
+          e.preventDefault();
+          if (!vectorEditing) toggle(true);
+          setVectorTool('parallel');
+          vectorMessage('Paralelo (P) activo: haz clic en una línea, círculo o guía y escribe la distancia o haz 2º clic.');
           return;
         }
       }
@@ -9921,6 +9948,7 @@
     for (const f of model.faces) faceById.set(f.id, f);
 
     for (const h of model.hinges) {
+      if (h.isOrphanBridge) continue;
       const child = faceById.get(h.childFaceId);
       const label = child ? child.label : `Bisagra #${h.id}`;
       const isSelected = state.selectedHinges?.has(h.id);

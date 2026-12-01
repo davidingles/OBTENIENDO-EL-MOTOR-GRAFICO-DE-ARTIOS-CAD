@@ -393,3 +393,46 @@ test('VectorCAD intersectLines (herramienta Intersección, tecla I) prolonga dos
   mPar = VectorCAD.addLine(mPar, { x: 0, y: 20 }, { x: 50, y: 20 }, 'cut');
   assert.throws(() => VectorCAD.intersectLines(mPar, { kind: 'cut', index: 0 }, { kind: 'cut', index: 1 }), /paralelas/i);
 });
+
+test('3D plano sin deformación en paneles sin hendido, reclasificación magenta/azul, base/cotas en archivo-nuevo e iconos SVG + atajo P', () => {
+  // 1. Paneles divididos solo con cortes (sin hendidos): puentes huérfanos permanecen planos (defaultAngle = 0)
+  let flat = blankModel();
+  flat = VectorCAD.rectangle(flat, { x: 0, y: 0 }, { x: 300, y: 200 }, 'cut');
+  flat = VectorCAD.addLine(flat, { x: 130, y: 0 }, { x: 130, y: 200 }, 'cut');
+  flat = VectorCAD.addLine(flat, { x: 170, y: 0 }, { x: 170, y: 200 }, 'cut');
+  flat = VectorCAD.rebuild(flat, DielineEngine);
+  assert.equal(flat.faces.length, 3);
+  for (const h of flat.hinges) {
+    assert.equal(h.isOrphanBridge, true);
+    assert.equal(h.defaultAngle, 0, 'Un puente huérfano sin hendido nunca debe plegar a 90°');
+  }
+  const rerootedFlat = DielineEngine.rerootDielineModel(flat, flat.faces[0].id, { keepDimensionBase: true });
+  for (const h of rerootedFlat.hinges) {
+    assert.equal(h.defaultAngle, 0);
+  }
+
+  // 2. Cambiar dos líneas de corte a magenta (#e5007d) las convierte en hendidos reales con bisagras verticales
+  let folded = VectorCAD.setSegmentsColor(flat, [{ kind: 'cut', index: 4 }, { kind: 'cut', index: 5 }], '#e5007d');
+  assert.equal(folded.foldSegments.length, 2);
+  assert.equal(folded.cutSegments.length, 4);
+  folded = VectorCAD.rebuild(folded, DielineEngine);
+  assert.equal(folded.faces.length, 3);
+  assert.equal(folded.hinges.length, 2);
+  for (const h of folded.hinges) {
+    assert.ok(!h.isOrphanBridge, 'Los trazos magenta son hendidos reales, no puentes huérfanos');
+    assert.ok(Math.abs(h.p1.x - h.p2.x) < 0.01, 'Las bisagras deben seguir el eje vertical del hendido');
+  }
+
+  // 3. Elegir base en archivo-nuevo habilita hasExplicitBase y genera cotas (sizeArrowData)
+  const withBase = DielineEngine.setDimensionBaseFace(folded, folded.faces[1].id);
+  assert.equal(withBase.hasExplicitBase, true);
+  assert.ok(Array.isArray(withBase.sizeArrowData) && withBase.sizeArrowData.length > 0);
+  const rebuiltAfterBase = VectorCAD.rebuild(withBase, DielineEngine);
+  assert.equal(rebuiltAfterBase.hasExplicitBase, true);
+  assert.ok(rebuiltAfterBase.sizeArrowData.length > 0);
+
+  // 4. HTML incluye iconos SVG a color (.vtool-ico) y atajo P para Paralelo
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  assert.match(html, /class="vtool-ico"/);
+  assert.match(html, /id="vector-tool-parallel"[^>]*Atajo: P/);
+});

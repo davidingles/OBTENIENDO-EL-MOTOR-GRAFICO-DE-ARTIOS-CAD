@@ -670,6 +670,32 @@
     return {model:m,ungroupedCount:groups.size};
   }
 
+  function reclassifyColorTargets(m, targetSet, targetKind) {
+    const srcKind = targetKind === 'fold' ? 'cut' : 'fold';
+    const srcList = list(m, srcKind) || [];
+    const dstList = list(m, targetKind) || [];
+    const keepSrc = [];
+    for (const s of srcList) {
+      if (targetSet.has(s)) {
+        delete s.strokeColor;
+        s.type = targetKind === 'fold' ? 'FOLD' : 'CUT';
+        dstList.push(s);
+      } else {
+        keepSrc.push(s);
+      }
+    }
+    if (srcKind === 'cut') m.cutSegments = keepSrc;
+    else m.foldSegments = keepSrc;
+    for (const s of dstList) {
+      if (targetSet.has(s)) {
+        delete s.strokeColor;
+        s.type = targetKind === 'fold' ? 'FOLD' : 'CUT';
+      }
+    }
+    m.cutSegmentsMm = m.cutSegments;
+    m.foldSegmentsMm = m.foldSegments;
+  }
+
   function setStrokeColor(model,ref,color){
     if(!ref||ref.type==='guide')throw Error('Haz clic sobre un trazo para cambiarle el color.');
     const m=normalize(model);
@@ -677,18 +703,24 @@
     const target=segs[ref.index];
     if(!target)throw Error('No se encontró el trazo.');
     const group=target.vectorGroup||null;
-    const apply=(s)=>{
-      if(color)s.strokeColor=color;
-      else delete s.strokeColor;
-    };
+    const targets=new Set();
     if(group){
       for(const kind of ['cut','fold']){
         for(const s of (list(m,kind)||[])){
-          if(s.vectorGroup===group)apply(s);
+          if(s.vectorGroup===group)targets.add(s);
         }
       }
     }else{
-      apply(target);
+      targets.add(target);
+    }
+    const norm=String(color||'').trim().toLowerCase();
+    if(norm==='#e5007d'||norm==='#009ee3'){
+      reclassifyColorTargets(m,targets,norm==='#e5007d'?'fold':'cut');
+      return m;
+    }
+    for(const s of targets){
+      if(color)s.strokeColor=color;
+      else delete s.strokeColor;
     }
     return m;
   }
@@ -697,22 +729,28 @@
     if(!Array.isArray(selectedItems)||!selectedItems.length)throw Error('Selecciona al menos un trazo.');
     const m=normalize(model);
     const groups=new Set();
+    const targets=new Set();
     for(const item of selectedItems){
       const s=list(m,item.kind||'cut')?.[item.index];
       if(!s)continue;
       if(s.vectorGroup)groups.add(s.vectorGroup);
-      if(color)s.strokeColor=color;
-      else delete s.strokeColor;
+      targets.add(s);
     }
     if(groups.size){
       for(const kind of ['cut','fold']){
         for(const s of (list(m,kind)||[])){
-          if(s.vectorGroup&&groups.has(s.vectorGroup)){
-            if(color)s.strokeColor=color;
-            else delete s.strokeColor;
-          }
+          if(s.vectorGroup&&groups.has(s.vectorGroup))targets.add(s);
         }
       }
+    }
+    const norm=String(color||'').trim().toLowerCase();
+    if(norm==='#e5007d'||norm==='#009ee3'){
+      reclassifyColorTargets(m,targets,norm==='#e5007d'?'fold':'cut');
+      return m;
+    }
+    for(const s of targets){
+      if(color)s.strokeColor=color;
+      else delete s.strokeColor;
     }
     return m;
   }
@@ -1293,17 +1331,31 @@
       m.hinges=sub.hinges.filter(h=>faceIds.has(h.parentId)&&faceIds.has(h.childId)).map(h=>{
         const old=(model.hinges||[]).find(o=>(distance(o.p1,h.p1)<.1&&distance(o.p2,h.p2)<.1)||(distance(o.p2,h.p1)<.1&&distance(o.p1,h.p2)<.1));
         const direction=old&&distance(old.p1,h.p2)<.1?-1:1;
+        const isFlatBridge=Boolean(h.isOrphanBridge||h.defaultAngle===0);
         return {...h,parentFaceId:h.parentId,childFaceId:h.childId,length:h.lengthMm,
-          defaultAngle:old?(old.defaultAngle??90)*direction:90,
-          pacdoraFoldName:old?.pacdoraFoldName,animSteps:old?.animSteps?.map(s=>({...s,deltaDeg:s.deltaDeg*direction}))};
+          defaultAngle:isFlatBridge?0:(old?(old.defaultAngle??90)*direction:90),
+          pacdoraFoldName:old?.pacdoraFoldName,animSteps:isFlatBridge?undefined:old?.animSteps?.map(s=>({...s,deltaDeg:s.deltaDeg*direction}))};
       });
       m.rootFaceId=sub.rootFaceId;m.totalAreaMm2=sub.totalAreaMm2;
       const oldRoot=model.faces.find(f=>f.id===model.rootFaceId);
       const root=oldRoot&&m.faces.slice().sort((a,b)=>overlap(b.bounds,oldRoot.bounds)-overlap(a.bounds,oldRoot.bounds))[0];
-      if(root){try {const rerooted=engine.rerootDielineModel(m,root.id);m.faces=rerooted.faces;m.hinges=rerooted.hinges;m.rootFaceId=root.id;}catch{
+      if(root){try {const rerooted=engine.rerootDielineModel(m,root.id,{keepDimensionBase:true});m.faces=rerooted.faces;m.hinges=rerooted.hinges;m.rootFaceId=root.id;}catch{
         // Disconnected closed pieces stay visible in the flat preview.
         m.rootFaceId=root.id;m.faces=m.faces.map(f=>({...f,isRoot:f.id===root.id,parentId:f.id===root.id?null:f.parentId}));
       }}
+      if(model.hasExplicitBase){
+        m.hasExplicitBase=true;
+        const oldDimBase=model.faces.find(f=>f.id===(model.dimensionBaseFaceId??model.rootFaceId));
+        const dimBase=oldDimBase&&m.faces.slice().sort((a,b)=>overlap(b.bounds,oldDimBase.bounds)-overlap(a.bounds,oldDimBase.bounds))[0];
+        if(dimBase){
+          m.dimensionBaseFaceId=dimBase.id;
+          const userArrows=(m.sizeArrowData||[]).filter(a=>a.isUserCreated);
+          const autoArrows=typeof engine.generateSizeArrowData==='function'?engine.generateSizeArrowData(m):[];
+          m.sizeArrowData=[...autoArrows,...userArrows];
+          if(typeof engine.generateOutsideArrowData==='function')m.outsideArrowData=engine.generateOutsideArrowData(m);
+        }
+      }
+      if(model.hasExplicitSupport)m.hasExplicitSupport=true;
       m.totalAreaMm2=m.faces.reduce((sum,f)=>sum+f.areaMm2,0);
       m.vector3DStale=false;
       // A dangling outer cut cannot define a physical panel yet.
